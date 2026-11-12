@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.pack-staging/
+
+# Local dev config. `vite.config.ts` reads VITE_CRIBL_BASE_URL from here, and
+# VITE_CRIBL_AUTH_TOKEN is a real bearer token for a real Leader — never commit it.
+.env
+.env.*
+!.env.example
+
+# Build output of `npm run package`. Regenerated from dist/ on every run, so
+# committing it would only ever be a stale copy of what the tree already builds.
+*.tgz

@@ -1,0 +1,5 @@
+# This App talks only to the Cribl control-plane API it is installed into, using the bearer
+# token the platform injects. There is no upstream third-party API, so there is nothing to
+# reverse-proxy and no secret to keep out of the browser. The file exists because
+# scripts/package-app.mjs ships one either way.
+{}

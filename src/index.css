@@ -1,0 +1,123 @@
+@import 'tailwindcss';
+@import '@xyflow/react/dist/style.css';
+
+/**
+ * The App renders inside a Cribl platform iframe, which is dark, so these are *selected* dark
+ * values rather than an automatic flip of a light palette.
+ *
+ * --fm-source / --fm-pipe / --fm-dest are categorical slots 1, 3 and 2 of the data-viz reference
+ * palette. The categorical dimension here is deliberately **stage**, not input/output type: type
+ * families run well past eight and cycling hues is not allowed, so type stays a text badge and
+ * exactly three hues are ever on screen. Validated as a set against --fm-bg with:
+ *
+ *   node "$DATAVIZ_SKILL/scripts/validate_palette.js" \
+ *     "#3987e5,#199e70,#d95926" --mode dark --pairs all --surface "#0b0f16"
+ *   → all checks pass (all-pairs CVD ΔE 9.4, normal-vision ΔE 20.9, all ≥ 3:1 contrast)
+ *
+ * The all-pairs pairlist is the right one for a graph, where any two node colours can end up
+ * adjacent. Tritan separation on the aqua↔orange pair is narrow, which is fine only because stage
+ * identity is also carried by column position, the node's stage label and the legend — never by
+ * colour alone.
+ */
+:root {
+  --fm-bg: #0b0f16;
+  --fm-panel: #141a24;
+  --fm-panel-2: #1b222e;
+  --fm-border: #273140;
+  --fm-text: #e6ebf2;
+  --fm-muted: #94a3b8;
+
+  --fm-source: #3987e5;
+  --fm-pipe: #199e70;
+  --fm-dest: #d95926;
+
+  /* Reserved status colours. Never reused as a fourth series, always with an icon and a label. */
+  --fm-warn: #c98500;
+  --fm-danger: #e66767;
+
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--fm-bg);
+  color: var(--fm-text);
+  font-family:
+    ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+button {
+  font: inherit;
+  cursor: pointer;
+}
+
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+/* ---------- React Flow surface ---------- */
+
+.react-flow {
+  --xy-background-color: var(--fm-bg);
+  --xy-edge-stroke-default: var(--fm-border);
+}
+
+.react-flow__attribution {
+  background: transparent;
+  color: var(--fm-muted);
+  font-size: 10px;
+}
+
+.react-flow__controls-button {
+  background: var(--fm-panel-2);
+  border-bottom: 1px solid var(--fm-border);
+  fill: var(--fm-text);
+}
+
+.react-flow__controls-button:hover {
+  background: var(--fm-border);
+}
+
+.react-flow__minimap {
+  background: var(--fm-panel);
+}
+
+/* The default node chrome would double up on the card's own border and background. */
+.react-flow__node-flowCard {
+  background: transparent;
+  border: none;
+  padding: 0;
+  width: auto;
+  font-size: inherit;
+}
+
+.react-flow__handle {
+  background: var(--fm-border);
+  border: none;
+  width: 6px;
+  height: 6px;
+}
+
+/** Dimming is opacity-only so a dimmed node keeps its stage colour and stays identifiable. */
+.fm-dimmed {
+  opacity: 0.18;
+  transition: opacity 120ms ease;
+}
+
+.fm-edge-dimmed {
+  opacity: 0.1;
+}

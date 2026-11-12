@@ -1,0 +1,6 @@
+id: cribl-flow-map
+displayName: Flow Map
+description: Sources, Pipelines and Destinations as one draggable flow graph, with route details on edge hover
+author: Flow Map
+version: 0.1.0
+minimumCriblVersion: "4.9.0"
