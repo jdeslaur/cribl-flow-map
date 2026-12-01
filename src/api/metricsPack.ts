@@ -287,11 +287,26 @@ export type MetricsAttempt = {
   parsed: boolean
 }
 
+/**
+ * Recover the HTTP status from criblClient's error text, which prefers the server's body over the
+ * numeric status — a Cribl 403 arrives as the bare word `Forbidden`.
+ *
+ * Deliberately no "any three digits" fallback: the message embeds the request URL, so a Worker
+ * Group named `500` would be read as HTTP 500 and the UI would confidently blame the wrong thing.
+ * A bare number is only trusted in positions a status actually occupies.
+ */
 function statusFromError(message: string): number | undefined {
-  const m = /\bHTTP (\d{3})\b/.exec(message) ?? /\b(\d{3})\b/.exec(message)
-  if (m) {
-    const n = Number(m[1])
-    if (n >= 100 && n <= 599) return n
+  const patterns = [
+    /\bHTTP\s+(\d{3})\b/i,
+    /\b(?:status|code)\s*[:=]?\s*(\d{3})\b/i,
+    /^\s*(\d{3})\b/,
+  ]
+  for (const re of patterns) {
+    const m = re.exec(message)
+    if (m) {
+      const n = Number(m[1])
+      if (n >= 100 && n <= 599) return n
+    }
   }
   if (/forbidden/i.test(message)) return 403
   if (/unauthor/i.test(message)) return 401
