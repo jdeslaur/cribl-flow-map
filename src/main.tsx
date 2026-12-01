@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { MemoryRouter } from 'react-router-dom'
 import App from './App'
 import { SettingsProvider } from './context/SettingsContext'
+import { AlertConfigProvider } from './context/AlertConfigContext'
 import './index.css'
 
 /**
@@ -18,7 +19,9 @@ createRoot(container).render(
   <StrictMode>
     <MemoryRouter>
       <SettingsProvider>
-        <App />
+        <AlertConfigProvider>
+          <App />
+        </AlertConfigProvider>
       </SettingsProvider>
     </MemoryRouter>
   </StrictMode>,

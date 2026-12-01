@@ -58,6 +58,14 @@ export function Legend() {
         <span className="flex items-center gap-1.5" style={{ color: 'var(--fm-warn)' }} title="A catch-all route that an earlier final catch-all already consumed.">
           ⚠ shadowed
         </span>
+
+        <span
+          className="flex items-center gap-1.5"
+          style={{ color: 'var(--fm-warn)' }}
+          title="The newest complete hour exceeded this entity's P99 over the preceding hours. Sources and destinations only — the two things with directly measured bytes."
+        >
+          ⚠ P99 breach
+        </span>
       </div>
 
       <span className="h-4 w-px" style={{ background: 'var(--fm-border)' }} />

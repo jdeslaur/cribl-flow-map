@@ -108,3 +108,71 @@ export const sampleTopology = {
   pipelines: samplePipelines,
   metrics: sampleMetrics,
 }
+
+// ---------------------------------------------------------------------------
+// Synthetic hourly history, so the rolling averages, the P99 and a breach can
+// be seen without Cribl Search or a Leader. Generated rather than hand-written:
+// 168 points × 7 entities is not something to type out, and the shape matters
+// more than the exact figures.
+// ---------------------------------------------------------------------------
+
+import { HOUR_MS, currentHourStart } from '../throughputStats'
+import type { EntitySeries, HistoryScope } from '../../api/throughputHistory'
+
+/**
+ * Deterministic pseudo-random in [0,1). A fixed seed keeps the sample stable across reloads —
+ * a fixture that jitters makes "did my change do that?" unanswerable.
+ */
+function seeded(seed: number): () => number {
+  let s = seed >>> 0
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0
+    return s / 0x1_0000_0000
+  }
+}
+
+type SeriesSpec = {
+  entityId: string
+  scope: HistoryScope
+  /** Mean bytes per hour. */
+  base: number
+  /** Multiplier applied to the newest complete hour. > ~1.5 reads as a breach against a P99. */
+  spike?: number
+}
+
+const SAMPLE_SERIES_SPECS: SeriesSpec[] = [
+  // The one deliberate breach: ~9× its usual hour, well past any P99 of the preceding week.
+  { entityId: 'syslog_tcp', scope: 'source', base: 4_600_000_000, spike: 9 },
+  { entityId: 'win_events', scope: 'source', base: 1_870_000_000 },
+  { entityId: 'k8s_logs', scope: 'source', base: 920_000_000 },
+  { entityId: 'http_in', scope: 'source', base: 33_500_000 },
+  { entityId: 's3_archive', scope: 'destination', base: 4_210_000_000 },
+  { entityId: 'splunk_hec', scope: 'destination', base: 1_140_000_000 },
+  { entityId: 'devnull', scope: 'destination', base: 31_000_000 },
+]
+
+const SAMPLE_HOURS = 168
+
+function buildSeries(spec: SeriesSpec, nowMs: number, index: number): EntitySeries {
+  const rand = seeded(index * 7919 + 13)
+  const lastComplete = currentHourStart(nowMs) - HOUR_MS
+  const points = Array.from({ length: SAMPLE_HOURS }, (_, i) => {
+    const fromEnd = SAMPLE_HOURS - 1 - i
+    // ±18% jitter plus a mild daily cycle, so the P99 sits a little above the mean rather than
+    // exactly on it — a flat series makes every threshold test degenerate.
+    const daily = 1 + 0.12 * Math.sin((fromEnd / 24) * Math.PI * 2)
+    const jitter = 0.82 + rand() * 0.36
+    const isNewest = fromEnd === 0
+    const mult = isNewest && spec.spike ? spec.spike : 1
+    return {
+      bucketMs: lastComplete - fromEnd * HOUR_MS,
+      bytes: Math.round(spec.base * daily * jitter * mult),
+    }
+  })
+  return { entityId: spec.entityId, scope: spec.scope, points }
+}
+
+/** Fresh each call so the series always ends at the hour before *now*. */
+export function sampleHistorySeries(nowMs: number = Date.now()): EntitySeries[] {
+  return SAMPLE_SERIES_SPECS.map((spec, i) => buildSeries(spec, nowMs, i))
+}

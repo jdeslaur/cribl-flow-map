@@ -1,15 +1,16 @@
 {
   "name": "cribl-flow-map",
   "private": true,
-  "version": "0.1.0",
-  "description": "Cribl App — Sources, Pipelines and Destinations as one draggable flow graph",
+  "version": "0.2.0",
+  "description": "Cribl App — Sources, Pipelines and Destinations as one draggable flow graph, with rolling throughput and P99 breach alerts",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "package": "node scripts/package-app.mjs"
+    "package": "node scripts/package-app.mjs",
+    "check:auth": "node scripts/check-auth.mjs"
   },
   "dependencies": {
     "@xyflow/react": "^12.12.0",

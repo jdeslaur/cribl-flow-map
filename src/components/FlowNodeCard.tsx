@@ -29,6 +29,7 @@ const WARNING_TEXT: Record<NodeWarning, string> = {
   disabled: 'disabled',
   'dynamic-output': 'resolved per event',
   'unresolved-filter': 'inferred',
+  breach: 'P99 breach',
 }
 
 function metricText(node: FlowNode): string | null {
@@ -43,6 +44,7 @@ export function FlowNodeCard({ data }: NodeProps<FlowCardNode>) {
   const color = STAGE_COLOR[node.stage]
   const ring = pinned ? color : 'var(--fm-border)'
   const metric = metricText(node)
+  const h = node.history
 
   return (
     <div
@@ -92,6 +94,23 @@ export function FlowNodeCard({ data }: NodeProps<FlowCardNode>) {
         {node.sublabel && (
           <span className="truncate text-[11px]" style={{ color: 'var(--fm-muted)' }} title={node.sublabel}>
             {node.sublabel}
+          </span>
+        )}
+
+        {/*
+          Rolling figures are labelled and kept on their own line, never merged with the metric
+          above: that one is an instantaneous snapshot, these are hourly means over a window.
+        */}
+        {h && (h.avg24hBytes !== undefined || h.avg7dBytes !== undefined) && (
+          <span
+            className="truncate font-mono text-[10px] tabular-nums"
+            style={{ color: 'var(--fm-muted)' }}
+            title={`Mean bytes per hour over complete hours only (${h.hoursWithData}h of history).${
+              h.p99Bytes !== undefined ? ` P99 ${formatBytes(h.p99Bytes)}/h.` : ''
+            }`}
+          >
+            24h {h.avg24hBytes === undefined ? '—' : formatBytes(h.avg24hBytes)}/h · 7d{' '}
+            {h.avg7dBytes === undefined ? '—' : formatBytes(h.avg7dBytes)}/h
           </span>
         )}
 

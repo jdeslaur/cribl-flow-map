@@ -1,6 +1,86 @@
 import { useEffect, useState } from 'react'
 import { useSettings } from '../context/SettingsContext'
 import { isAppPlatformHosted } from '../api/criblRuntime'
+import { useAlertConfig } from '../context/AlertConfigContext'
+import { formatBytes } from '../utils/formatBytes'
+import { MIN_EVALUATE_INTERVAL_MS, PACK_ID } from '../alerts/alertSettings'
+import { deliverAlert, buildBreachPayload, describeDelivery } from '../alerts/deliverAlert'
+import type { EntityStats } from '../flow/throughputStats'
+
+const INPUT_CLASS = 'rounded-md border px-2 py-1 font-mono text-[12px]'
+const INPUT_STYLE = {
+  borderColor: 'var(--fm-border)',
+  background: 'var(--fm-panel-2)',
+  color: 'var(--fm-text)',
+} as const
+
+function TextField({
+  label,
+  value,
+  onCommit,
+  hint,
+  width = '14rem',
+}: {
+  label: string
+  value: string
+  onCommit: (v: string) => void
+  hint?: string
+  width?: string
+}) {
+  const [draft, setDraft] = useState(value)
+  useEffect(() => setDraft(value), [value])
+  return (
+    <label className="flex flex-col gap-1 text-[12px]" style={{ color: 'var(--fm-muted)' }}>
+      {label}
+      <input
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => onCommit(draft)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') onCommit(draft)
+        }}
+        className={INPUT_CLASS}
+        style={{ ...INPUT_STYLE, width }}
+      />
+      {hint && <span className="text-[11px]">{hint}</span>}
+    </label>
+  )
+}
+
+function NumberField({
+  label,
+  value,
+  onCommit,
+  hint,
+  step,
+}: {
+  label: string
+  value: number
+  onCommit: (v: number) => void
+  hint?: string
+  step?: string
+}) {
+  const [draft, setDraft] = useState(String(value))
+  useEffect(() => setDraft(String(value)), [value])
+  return (
+    <label className="flex flex-col gap-1 text-[12px]" style={{ color: 'var(--fm-muted)' }}>
+      {label}
+      <input
+        type="number"
+        step={step}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => {
+          const n = Number(draft)
+          if (Number.isFinite(n)) onCommit(n)
+        }}
+        className={INPUT_CLASS}
+        style={{ ...INPUT_STYLE, width: '9rem' }}
+      />
+      {hint && <span className="text-[11px]">{hint}</span>}
+    </label>
+  )
+}
 
 function Card({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -15,12 +95,43 @@ function Card({ title, children }: { title: string; children: React.ReactNode })
 }
 
 export default function SettingsPage() {
-  const { settings, normalizedApiBase, updateSettings, resetSettings } = useSettings()
+  const { settings, normalizedApiBase, updateSettings, resetSettings, fetchOptions } = useSettings()
+  const {
+    alertSettings: a,
+    historyConfig: h,
+    updateAlertSettings,
+    updateHistoryConfig,
+    resetAlertConfig,
+  } = useAlertConfig()
   const [groupDraft, setGroupDraft] = useState(settings.workerGroup)
+  const [testResult, setTestResult] = useState<string | null>(null)
+  const [testing, setTesting] = useState(false)
 
   useEffect(() => {
     setGroupDraft(settings.workerGroup)
   }, [settings.workerGroup])
+
+  async function sendTest() {
+    setTesting(true)
+    setTestResult(null)
+    const sample: EntityStats = {
+      entityId: 'example_source',
+      scope: 'source',
+      latestHourBytes: 50_000_000,
+      partialHourBytes: undefined,
+      avg24hBytes: 20_000_000,
+      avg7dBytes: 18_000_000,
+      p99Bytes: 40_000_000,
+      hoursWithData: 168,
+      breach: true,
+    }
+    const payload = buildBreachPayload(sample, settings.workerGroup, a.quantile, Date.now(), true)
+    try {
+      setTestResult(describeDelivery(await deliverAlert(payload, a, fetchOptions)))
+    } finally {
+      setTesting(false)
+    }
+  }
 
   return (
     <div className="flex max-w-3xl flex-col gap-4 p-4">
@@ -75,6 +186,240 @@ export default function SettingsPage() {
               </span>
             </span>
           </label>
+        </div>
+      </Card>
+
+      <Card title="Throughput history (Cribl Search)">
+        <div className="flex flex-col gap-3 text-[12px]">
+          <p className="m-0" style={{ color: 'var(--fm-muted)' }}>
+            Rolling averages and the P99 come from Cribl Search over the metrics dataset, not from{' '}
+            <span className="font-mono">/system/metrics</span> — that endpoint is an instantaneous
+            snapshot with no history in it. This needs a Search entitlement; a 7-day hourly query
+            takes seconds, not milliseconds.
+          </p>
+          <div className="flex flex-wrap gap-4">
+            <TextField
+              label="Search worker group"
+              value={settings.searchWorkerGroup}
+              onCommit={(v) => updateSettings({ searchWorkerGroup: v })}
+            />
+            <TextField label="Dataset" value={h.dataset} onCommit={(v) => updateHistoryConfig({ dataset: v })} />
+            <NumberField
+              label="Look-back (days)"
+              value={h.lookbackDays}
+              onCommit={(v) => updateHistoryConfig({ lookbackDays: v })}
+              hint="7 gives 168 hourly points"
+            />
+          </div>
+
+          <details>
+            <summary style={{ color: 'var(--fm-muted)', cursor: 'pointer' }}>
+              Field and metric names
+            </summary>
+            <p className="mb-2 mt-2 text-[11px]" style={{ color: 'var(--fm-muted)' }}>
+              The <span className="font-mono">cribl_metrics</span> schema differs between
+              deployments, so these are settings rather than assumptions. If the Throughput view
+              reports rows returned but none parsed, the names below are what to correct — the
+              History diagnostics panel there shows the raw rows to compare against.
+            </p>
+            <div className="flex flex-wrap gap-4">
+              <TextField label="Metric name field" value={h.metricField} onCommit={(v) => updateHistoryConfig({ metricField: v })} width="9rem" />
+              <TextField label="Value field" value={h.valueField} onCommit={(v) => updateHistoryConfig({ valueField: v })} width="9rem" />
+              <TextField label="Time field" value={h.timeField} onCommit={(v) => updateHistoryConfig({ timeField: v })} width="9rem" />
+              <TextField
+                label="Source id fields"
+                value={h.sourceFields.join(', ')}
+                onCommit={(v) => updateHistoryConfig({ sourceFields: v.split(',').map((x) => x.trim()).filter(Boolean) })}
+                hint="comma-separated, tried in order"
+              />
+              <TextField
+                label="Destination id fields"
+                value={h.destFields.join(', ')}
+                onCommit={(v) => updateHistoryConfig({ destFields: v.split(',').map((x) => x.trim()).filter(Boolean) })}
+                hint="comma-separated, tried in order"
+              />
+              <TextField
+                label="Source byte metrics"
+                value={h.sourceMetricNames.join(', ')}
+                onCommit={(v) => updateHistoryConfig({ sourceMetricNames: v.split(',').map((x) => x.trim()).filter(Boolean) })}
+              />
+              <TextField
+                label="Destination byte metrics"
+                value={h.destMetricNames.join(', ')}
+                onCommit={(v) => updateHistoryConfig({ destMetricNames: v.split(',').map((x) => x.trim()).filter(Boolean) })}
+              />
+            </div>
+          </details>
+        </div>
+      </Card>
+
+      <Card title="P99 breach alerts">
+        <div className="flex flex-col gap-3 text-[12px]">
+          <div
+            className="rounded-md border px-3 py-2"
+            style={{ borderColor: 'var(--fm-warn)', color: 'var(--fm-text)' }}
+          >
+            ⚠ <strong>Alerts only evaluate while this App is open in a browser.</strong> A Cribl App
+            is static assets running in the viewer's browser — there is no server-side scheduler, so
+            closing the tab stops detection. Treat this as an investigation aid, not as monitoring.
+          </div>
+
+          <label className="flex items-start gap-2">
+            <input
+              type="checkbox"
+              checked={a.enabled}
+              onChange={(e) => updateAlertSettings({ enabled: e.target.checked })}
+              className="mt-0.5"
+            />
+            <span>
+              <strong>Send alerts on breach.</strong>{' '}
+              <span style={{ color: 'var(--fm-muted)' }}>
+                Off by default: turning it on starts sending your throughput data to an external
+                endpoint. The Throughput view shows averages and the P99 either way.
+              </span>
+            </span>
+          </label>
+
+          <div className="flex flex-wrap gap-4">
+            <NumberField
+              label="Quantile"
+              value={a.quantile}
+              step="0.001"
+              onCommit={(v) => updateAlertSettings({ quantile: v })}
+              hint={`P${(a.quantile * 100).toFixed(2).replace(/\.?0+$/, '')} of the trailing window`}
+            />
+            <NumberField
+              label="Min hours for a P99"
+              value={a.minHoursForP99}
+              onCommit={(v) => updateAlertSettings({ minHoursForP99: v })}
+              hint="below this, no threshold is published"
+            />
+            <NumberField
+              label="Noise floor (bytes/hour)"
+              value={a.minBytesPerHour}
+              onCommit={(v) => updateAlertSettings({ minBytesPerHour: v })}
+              hint={formatBytes(a.minBytesPerHour)}
+            />
+            <NumberField
+              label="Evaluate every (min)"
+              value={Math.round(a.evaluateIntervalMs / 60_000)}
+              onCommit={(v) => updateAlertSettings({ evaluateIntervalMs: v * 60_000 })}
+              hint={`minimum ${MIN_EVALUATE_INTERVAL_MS / 60_000} min`}
+            />
+            <NumberField
+              label="Cooldown (min)"
+              value={Math.round(a.cooldownMs / 60_000)}
+              onCommit={(v) => updateAlertSettings({ cooldownMs: v * 60_000 })}
+              hint="per entity, so a standing breach is not re-sent"
+            />
+          </div>
+
+          <div className="flex flex-col gap-2">
+            <span style={{ color: 'var(--fm-muted)' }}>Delivery</span>
+            <label className="flex items-center gap-2">
+              <input
+                type="radio"
+                name="delivery"
+                checked={a.delivery === 'proxy'}
+                onChange={() => updateAlertSettings({ delivery: 'proxy' })}
+              />
+              <span>
+                <strong>Cribl proxy</strong>{' '}
+                <span style={{ color: 'var(--fm-muted)' }}>
+                  — the browser only calls Cribl; the webhook host and any auth header stay
+                  server-side in <span className="font-mono">proxies.yml</span>. That file is read at
+                  install time, so changing the host means editing it and reinstalling the App.
+                </span>
+              </span>
+            </label>
+            {a.delivery === 'proxy' && (
+              <div className="ml-6 flex flex-wrap gap-4">
+                <TextField label="Proxy name" value={a.proxyName} onCommit={(v) => updateAlertSettings({ proxyName: v })} />
+                <TextField
+                  label="Path"
+                  value={a.proxyPath}
+                  onCommit={(v) => updateAlertSettings({ proxyPath: v })}
+                  width="20rem"
+                  hint={`appended to the proxy baseUrl · /p/${PACK_ID}/proxy/${a.proxyName || '<name>'}${a.proxyPath || ''}`}
+                />
+              </div>
+            )}
+
+            <label className="flex items-center gap-2">
+              <input
+                type="radio"
+                name="delivery"
+                checked={a.delivery === 'direct'}
+                onChange={() => updateAlertSettings({ delivery: 'direct' })}
+              />
+              <span>
+                <strong>Direct URL</strong>{' '}
+                <span style={{ color: 'var(--fm-muted)' }}>
+                  — changeable without a reinstall, but the request comes from the browser. Slack,
+                  PagerDuty and most SaaS hooks reject browser origins (CORS) and will fail. The URL
+                  is stored in the App's KV store, so treat a secret-bearing URL accordingly.
+                </span>
+              </span>
+            </label>
+            {a.delivery === 'direct' && (
+              <div className="ml-6">
+                <TextField
+                  label="Webhook URL"
+                  value={a.directUrl}
+                  onCommit={(v) => updateAlertSettings({ directUrl: v })}
+                  width="30rem"
+                  hint="Use Send test alert below to find out whether your endpoint accepts browser requests."
+                />
+              </div>
+            )}
+          </div>
+
+          <label className="flex items-start gap-2">
+            <input
+              type="checkbox"
+              checked={a.emitToCriblSource}
+              onChange={(e) => updateAlertSettings({ emitToCriblSource: e.target.checked })}
+              className="mt-0.5"
+            />
+            <span>
+              <strong>Also emit into a Cribl HTTP Source.</strong>{' '}
+              <span style={{ color: 'var(--fm-muted)' }}>
+                Sends the same payload through a second proxy so a real Cribl pipeline handles
+                delivery and fan-out. This makes delivery durable; detection still needs this App
+                open.
+              </span>
+            </span>
+          </label>
+          {a.emitToCriblSource && (
+            <div className="ml-6 flex flex-wrap gap-4">
+              <TextField label="Proxy name" value={a.criblSourceProxyName} onCommit={(v) => updateAlertSettings({ criblSourceProxyName: v })} />
+              <TextField label="Path" value={a.criblSourcePath} onCommit={(v) => updateAlertSettings({ criblSourcePath: v })} width="16rem" />
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={() => void sendTest()}
+              disabled={testing}
+              className="rounded-md border px-2.5 py-1 text-[12px] disabled:opacity-50"
+              style={{ borderColor: 'var(--fm-border)', background: 'var(--fm-panel-2)', color: 'var(--fm-text)' }}
+            >
+              {testing ? 'Sending…' : 'Send test alert'}
+            </button>
+            <span style={{ color: 'var(--fm-muted)' }}>
+              Sends one payload marked <span className="font-mono">test: true</span> using the
+              settings above.
+            </span>
+          </div>
+          {testResult && (
+            <div
+              className="rounded-md border px-3 py-2 font-mono text-[11px]"
+              style={{ borderColor: 'var(--fm-border)', color: 'var(--fm-text)' }}
+            >
+              {testResult}
+            </div>
+          )}
         </div>
       </Card>
 
@@ -138,7 +483,10 @@ export default function SettingsPage() {
       <Card title="Reset">
         <button
           type="button"
-          onClick={resetSettings}
+          onClick={() => {
+            resetSettings()
+            resetAlertConfig()
+          }}
           className="rounded-md border px-2.5 py-1 text-[12px]"
           style={{
             borderColor: 'var(--fm-border)',
@@ -149,8 +497,8 @@ export default function SettingsPage() {
           Restore defaults
         </button>
         <p className="mt-2 text-[11px]" style={{ color: 'var(--fm-muted)' }}>
-          Resets these settings. Dragged node positions are cleared from the flow map's
-          “Reset layout” button.
+          Resets every setting on this page, including the alert configuration. Dragged node
+          positions are cleared from the flow map's “Reset layout” button.
         </p>
       </Card>
     </div>

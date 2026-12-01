@@ -17,6 +17,7 @@ import {
   resolveVolumeForRoute,
   type MonitoringMetricsPack,
 } from '../api/metricsPack'
+import type { EntityStats } from './throughputStats'
 
 export type Stage = 'source' | 'pipeline' | 'destination'
 
@@ -35,7 +36,12 @@ export const DYNAMIC_DEST_ID = 'dest:__DYNAMIC__'
 export const NO_DEST_ID = 'dest:__NONE__'
 export const NO_PIPELINE_ID = 'pipeline:__NONE__'
 
-export type NodeWarning = 'not-configured' | 'disabled' | 'dynamic-output' | 'unresolved-filter'
+export type NodeWarning =
+  | 'not-configured'
+  | 'disabled'
+  | 'dynamic-output'
+  | 'unresolved-filter'
+  | 'breach'
 
 export type FlowNode = {
   id: string
@@ -48,8 +54,17 @@ export type FlowNode = {
   /** Input/output/pipeline type. A text badge only — never a colour dimension. */
   typeLabel: string
   disabled: boolean
-  /** Measured throughput. `events` for pipelines, `bytes` for sources and destinations. */
+  /**
+   * Measured throughput *right now*, from the `/system/metrics` snapshot.
+   * `events` for pipelines, `bytes` for sources and destinations.
+   */
   metric?: { kind: 'bytes' | 'events'; value: number }
+  /**
+   * Rolling statistics from the Search-backed hourly series — a different quantity from `metric`
+   * over a different window, which is why it is a separate field rather than folded into it.
+   * Only ever set on sources and destinations: pipelines report events, not bytes.
+   */
+  history?: EntityStats
   /** Number of enabled inputs folded into the aggregate node. */
   aggregateCount?: number
   warnings: NodeWarning[]
@@ -132,6 +147,8 @@ export type BuildFlowGraphInput = {
   routeRules: Record<string, unknown>[]
   pipelines: Record<string, unknown>[]
   metrics?: MonitoringMetricsPack | null
+  /** Keyed by graph node id — see `computeAllStats` / `nodeIdForEntity`. */
+  history?: Map<string, EntityStats> | null
   options?: BuildFlowGraphOptions
 }
 
@@ -145,6 +162,13 @@ function pickString(obj: Record<string, unknown>, keys: string[]): string {
 
 function isTruthyFlag(v: unknown): boolean {
   return v === true || v === 'true'
+}
+
+function nodeWarnings(disabled: boolean, stats: EntityStats | undefined): NodeWarning[] {
+  const out: NodeWarning[] = []
+  if (disabled) out.push('disabled')
+  if (stats?.breach) out.push('breach')
+  return out
 }
 
 /** A filter that lets everything through: empty, or literally `true`. */
@@ -168,7 +192,7 @@ function strongest(a: Confidence, b: Confidence): Confidence {
 }
 
 export function buildFlowGraph(input: BuildFlowGraphInput): FlowGraph {
-  const { sources, destinations, routeRules, pipelines, metrics } = input
+  const { sources, destinations, routeRules, pipelines, metrics, history } = input
   const expandUniversal = input.options?.expandUniversal ?? false
   const showDisabled = input.options?.showDisabled ?? false
 
@@ -222,6 +246,7 @@ export function buildFlowGraph(input: BuildFlowGraphInput): FlowGraph {
   for (const s of sources) {
     if (s.disabled && !showDisabled) continue
     const bytes = resolveVolumeForInput(s.id, bytesByInputId)
+    const stats = history?.get(`source:${s.id}`)
     putNode({
       id: `source:${s.id}`,
       stage: 'source',
@@ -231,13 +256,15 @@ export function buildFlowGraph(input: BuildFlowGraphInput): FlowGraph {
       typeLabel: s.type,
       disabled: s.disabled,
       metric: bytes !== undefined ? { kind: 'bytes', value: bytes } : undefined,
-      warnings: s.disabled ? ['disabled'] : [],
+      history: stats,
+      warnings: nodeWarnings(s.disabled, stats),
     })
   }
 
   for (const d of destinations) {
     if (d.disabled && !showDisabled) continue
     const bytes = resolveVolumeForInput(d.id, bytesByOutputId)
+    const stats = history?.get(`dest:${d.id}`)
     putNode({
       id: `dest:${d.id}`,
       stage: 'destination',
@@ -247,7 +274,8 @@ export function buildFlowGraph(input: BuildFlowGraphInput): FlowGraph {
       typeLabel: d.type,
       disabled: d.disabled,
       metric: bytes !== undefined ? { kind: 'bytes', value: bytes } : undefined,
-      warnings: d.disabled ? ['disabled'] : [],
+      history: stats,
+      warnings: nodeWarnings(d.disabled, stats),
     })
   }
 

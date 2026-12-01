@@ -1,4 +1,5 @@
 import { kvGet, kvPut } from './api/kvStore'
+import { DEFAULT_SEARCH_WORKER_GROUP } from './api/searchPrefixes'
 
 /**
  * Settings live in the App's own KV store. Per the Cribl Apps rules this App must not use
@@ -7,6 +8,8 @@ import { kvGet, kvPut } from './api/kvStore'
  */
 export type AppSettings = {
   workerGroup: string
+  /** Search worker group for the throughput-history jobs — a different group from `workerGroup`. */
+  searchWorkerGroup: string
   /** Draw one edge per enabled source for catch-all routes instead of the aggregate node. */
   expandUniversal: boolean
   /** Include disabled inputs and outputs as nodes. */
@@ -17,6 +20,7 @@ export const DEFAULT_WORKER_GROUP = 'default'
 
 export const defaultAppSettings: AppSettings = {
   workerGroup: DEFAULT_WORKER_GROUP,
+  searchWorkerGroup: DEFAULT_SEARCH_WORKER_GROUP,
   expandUniversal: false,
   showDisabled: false,
 }
@@ -26,6 +30,8 @@ const KV_KEY = 'settings/app'
 function coerce(parsed: Partial<AppSettings>): AppSettings {
   return {
     workerGroup: parsed.workerGroup?.trim() || defaultAppSettings.workerGroup,
+    searchWorkerGroup:
+      parsed.searchWorkerGroup?.trim() || defaultAppSettings.searchWorkerGroup,
     expandUniversal: parsed.expandUniversal === true,
     showDisabled: parsed.showDisabled === true,
   }
