@@ -31,6 +31,8 @@ export type MonitoringMetricsPack = {
   pipelineOutEventsById: Record<string, number>
   source: 'systemMetrics' | 'rollup24h' | 'none'
   detail?: string
+  /** Every path tried, with status — the basis for {@link explainNoMetrics}. */
+  attempts?: MetricsAttempt[]
 }
 
 function pickString(obj: Record<string, unknown>, keys: string[]): string {
@@ -268,21 +270,87 @@ export function attachMetricKeysToRouteIds(
   return out
 }
 
+/**
+ * One probe of one candidate metrics path.
+ *
+ * This records *why* a path did not work. The previous version caught everything and returned
+ * `null`, which made a 403, a 404 and a genuinely empty response indistinguishable — so the UI
+ * could only say "no metrics available" and leave the user to guess which of the three it was.
+ */
+export type MetricsAttempt = {
+  mepath: string
+  method: 'GET' | 'POST'
+  /** HTTP status, when one came back. Absent for a transport-level failure. */
+  status?: number
+  error?: string
+  /** True when the response parsed into at least one usable metric series. */
+  parsed: boolean
+}
+
+function statusFromError(message: string): number | undefined {
+  const m = /\bHTTP (\d{3})\b/.exec(message) ?? /\b(\d{3})\b/.exec(message)
+  if (m) {
+    const n = Number(m[1])
+    if (n >= 100 && n <= 599) return n
+  }
+  if (/forbidden/i.test(message)) return 403
+  if (/unauthor/i.test(message)) return 401
+  if (/not found|cannot (get|post)/i.test(message)) return 404
+  return undefined
+}
+
 async function tryJson(
   path: string,
   opts: CriblFetchOptions,
   method: 'GET' | 'POST',
   body?: unknown,
+  attempts?: MetricsAttempt[],
 ): Promise<unknown | null> {
   try {
-    return await criblFetchJson<unknown>(path, {
+    const data = await criblFetchJson<unknown>(path, {
       ...opts,
       method,
       ...(body !== undefined ? { body } : {}),
     })
-  } catch {
+    attempts?.push({ mepath: path, method, status: 200, parsed: false })
+    return data
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e)
+    attempts?.push({ mepath: path, method, status: statusFromError(msg), error: msg, parsed: false })
     return null
   }
+}
+
+/** Mark the most recent attempt as having yielded usable series. */
+function markParsed(attempts: MetricsAttempt[] | undefined): void {
+  const last = attempts?.[attempts.length - 1]
+  if (last) last.parsed = true
+}
+
+/**
+ * Turn the attempt log into one sentence a user can act on. The distinction that matters: Cribl
+ * treats Monitoring as a separate permission from configuration, so a credential or session that
+ * can read Sources and Destinations may still be refused the metrics endpoint.
+ */
+export function explainNoMetrics(attempts: MetricsAttempt[]): string {
+  if (attempts.length === 0) return 'No throughput metrics endpoint was reached.'
+
+  const statuses = attempts.map((a) => a.status)
+  const denied = statuses.filter((s) => s === 401 || s === 403).length
+  const missing = statuses.filter((s) => s === 404).length
+  const ok = statuses.filter((s) => s === 200).length
+
+  if (denied > 0 && denied === attempts.length) {
+    return `every metrics endpoint returned ${statuses.includes(403) ? '403' : '401'}. In Cribl, Monitoring is a separate permission from configuration — a session that can read Sources and Destinations can still be refused metrics. Read Only on the Stream product is the minimum that includes Monitoring pages.`
+  }
+  if (ok > 0) {
+    return 'the metrics endpoint responded, but no series matched this group\'s inputs, outputs or routes. Most often that means no data has flowed through this Worker Group yet.'
+  }
+  if (missing > 0 && missing === attempts.length) {
+    return `none of the candidate metrics paths exist on this Leader (${attempts.map((a) => a.mepath).join(', ')}). This Cribl version may expose metrics elsewhere.`
+  }
+  const firstErr = attempts.find((a) => a.error)?.error
+  return firstErr ? `the metrics request failed: ${firstErr}` : 'the metrics endpoint returned nothing usable.'
 }
 
 /**
@@ -1072,12 +1140,15 @@ export async function fetchMonitoringMetricsPack(
     `/m/${g}/metrics`,
   ]
 
+  const attempts: MetricsAttempt[] = []
+
   for (const path of systemPaths) {
-    const data = await tryJson(path, opts, 'GET')
+    const data = await tryJson(path, opts, 'GET', undefined, attempts)
     if (!data) continue
     const pack = mergeMonitoringFromPayload(data, routeHints, inputHints, outputHints, pipelineHints)
     if (pack) {
-      return { ...pack, detail: `${pack.detail} (${path})` }
+      markParsed(attempts)
+      return { ...pack, detail: `${pack.detail} (${path})`, attempts }
     }
   }
 
@@ -1136,21 +1207,23 @@ export async function fetchMonitoringMetricsPack(
 
   for (const path of postPaths) {
     for (const body of postBodies) {
-      const data = await tryJson(path, opts, 'POST', body)
+      const data = await tryJson(path, opts, 'POST', body, attempts)
       if (!data) continue
       const pack = mergeRollupFromPayload(data, routeHints, inputHints, outputHints, pipelineHints)
       if (pack) {
-        return { ...pack, detail: `${pack.detail} (${path})` }
+        markParsed(attempts)
+        return { ...pack, detail: `${pack.detail} (${path})`, attempts }
       }
     }
   }
 
   for (const path of getPaths) {
-    const data = await tryJson(path, opts, 'GET')
+    const data = await tryJson(path, opts, 'GET', undefined, attempts)
     if (!data) continue
     const pack = mergeRollupFromPayload(data, routeHints, inputHints, outputHints, pipelineHints)
     if (pack) {
-      return { ...pack, detail: `${pack.detail} (${path})` }
+      markParsed(attempts)
+      return { ...pack, detail: `${pack.detail} (${path})`, attempts }
     }
   }
 
@@ -1164,6 +1237,7 @@ export async function fetchMonitoringMetricsPack(
     pipelineOutEventsById: {},
     source: 'none',
     detail: undefined,
+    attempts,
   }
 }
 
