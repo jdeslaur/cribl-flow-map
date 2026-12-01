@@ -82,13 +82,33 @@ async function criblFetchRaw(
   return fetch(url, init)
 }
 
+/**
+ * The Cribl API answers an under-permissioned request with `403` and a bare `Forbidden` body, and
+ * a bad credential with `401`. On its own "Forbidden · /api/v1/m/default/system/inputs" reads like
+ * the endpoint is wrong or the group does not exist, when the actual cause is the credential's
+ * roles — so name it. Cribl's own API reference draws the same distinction: 403 is
+ * "permissions are insufficient to access the requested resource", 401 is "credentials are
+ * missing or invalid".
+ */
+export function authHintForStatus(status: number): string {
+  if (status === 403) {
+    return 'The credential authenticated but is not permitted to read this. In Cribl.Cloud, an API Credential needs a role on the Stream product — Read Only is enough for this App — plus a role on Search for the throughput history. Product-level "User" alone grants no Worker Group access.'
+  }
+  if (status === 401) {
+    return 'The credential was rejected. Check the client id and secret, or whether the token expired.'
+  }
+  return ''
+}
+
 async function readOkText(r: Response, url: string): Promise<string> {
   const text = await r.text()
   if (!r.ok) {
     const raw = parseProxyErrorBody(text) || text || ''
     const msg = squeezeHtmlErrorToText(raw)
     const base = msg || `HTTP ${r.status}`
-    throw new Error(base.includes(url) ? base : `${base} · ${url}`)
+    const located = base.includes(url) ? base : `${base} · ${url}`
+    const hint = authHintForStatus(r.status)
+    throw new Error(hint ? `${located} — ${hint}` : located)
   }
   return text
 }

@@ -1,7 +1,8 @@
 # Flow Map
 
 A Cribl App that draws one Worker Group's **Sources → Pipelines → Destinations** as a draggable,
-zoomable node-link graph, with the routing table folded into edge hover.
+zoomable node-link graph, with the routing table folded into edge hover — plus rolling 24h/7d
+throughput and optional P99 breach alerting.
 
 The stock Sources and Destinations screens are two independent tile grids. Neither answers the
 question people actually have: *what is feeding this destination, through what, and how much?*
@@ -43,6 +44,41 @@ Three rules follow from this, and they are the parts worth not breaking:
 `final: true` shadowing is surfaced where it is computable (a catch-all after an earlier `final`
 catch-all receives nothing) and not guessed at anywhere else.
 
+## Throughput history and P99 alerts
+
+`GET /m/<group>/system/metrics` — what the graph draws from — is an **instantaneous snapshot**.
+It has no history in it, so rolling averages and a P99 come from Cribl Search over the metrics
+dataset instead (`src/api/throughputHistory.ts`, one hourly-rollup job per scope). The two
+quantities stay separate everywhere: `FlowNode.metric` is the snapshot, `FlowNode.history` is the
+windowed series, and they never share a label or get averaged together.
+
+Everything rests on one rule in `src/flow/throughputStats.ts`: **the current partial hour is
+excluded from every statistic.** A bucket ten minutes old holds ten minutes of bytes; averaging it
+in drags every mean down, and comparing it against a P99 of complete hours makes a quiet system
+look like a collapse and then — as the hour fills — like a breach. The newest *complete* hour is
+the comparison basis, and the judged hour is excluded from its own threshold (otherwise a single
+spike pulls the quantile toward itself and declares itself normal).
+
+Alerting is **sources and destinations only** — the two things with directly measured bytes.
+Pipelines report events, not bytes, and inferred edges have no measured series, so neither gets a
+threshold.
+
+### Two constraints worth knowing before you enable it
+
+1. **Detection only runs while the App is open.** A Cribl App is static assets in the viewer's
+   browser; there is no server-side scheduler. The status strip says so on screen. Enabling
+   "emit into a Cribl HTTP Source" makes *delivery* durable and reusable — not detection.
+2. **`proxies.yml` is read at install time.** Proxy delivery keeps the webhook host and its
+   credentials out of the browser, which is why it is the default, but changing the host means
+   editing that file and reinstalling. The direct-URL mode exists for that reason and will be
+   blocked by CORS on most SaaS webhook endpoints — `Send test alert` in Settings is how you find
+   out which you have.
+
+The `cribl_metrics` schema varies between deployments, so the dataset, field names and metric
+names are all settings rather than assumptions, and the Throughput view's **History diagnostics**
+panel shows the query sent plus sample raw rows. Rows returned but none parsed means the field
+names need correcting — not a code change.
+
 ## Layout
 
 ```
@@ -63,7 +99,11 @@ src/
 
 `src/api/routeSourceMatch.ts` and `src/api/metricsPack.ts` are ported from `cribl-stream-overview`
 and carry its tolerance for Cribl version drift (multiple candidate paths, nested `conf`, varied
-metric `model` shapes). That tolerance is most of their value — prefer fixing them over
+metric `model` shapes). `src/api/searchJobs.ts` is ported from `cribl-insider-threat-framework`;
+its `parseNdjsonEvents` handles Cribl Search returning concatenated JSON objects with no newlines,
+which is not optional — line-splitting yields zero rows. The quantile in `throughputStats.ts`
+matches `cribl-throughput-alerts`' `throughputScoring.ts`, so both apps mean the same thing by
+"P99". That tolerance and that shared definition are most of their value — prefer fixing them over
 rewriting them against one deployment's responses.
 
 ## Platform constraints
@@ -83,7 +123,45 @@ npm test
 npm run package      # → cribl-flow-map-<version>.tgz
 ```
 
-Point it at a real Leader with `VITE_CRIBL_BASE_URL` in `.env.local` (see `.env.example`).
+"Load sample topology" also generates a synthetic 168-hour series with one deliberate ~9× spike,
+so the averages, the P99, a breach badge and the Throughput view are all exercisable without a
+Leader or a Search entitlement. It is labelled as sample data throughout and never sends anything.
+
+To point it at a real Leader, put these in `.env.local` or in `.claude/settings.local.json`
+under an `"env"` block — both gitignored (see `.env.example`):
+
+```
+VITE_CRIBL_BASE_URL   Leader origin only: no /api/v1, no trailing slash
+CRIBL_CLIENT_ID       Cribl.Cloud Client ID
+CRIBL_CLIENT_SECRET   Cribl.Cloud Client Secret
+```
+
+Then verify the credential can actually read what the App needs:
+
+```bash
+npm run check:auth
+```
+
+That decodes the token's own scopes, probes every endpoint the App uses, and names the role to add
+if anything is denied. Worth running first: an under-permissioned Cribl.Cloud credential
+authenticates perfectly and then returns a bare `403 Forbidden` for every config endpoint, which
+looks like a wrong URL rather than a roles problem. The minimum roles are **Read Only** on the
+`stream` product (this App never writes) and **User** on `search` for the throughput history —
+product-level *User* alone grants no Worker Group access.
+
+The Client ID and Secret are long-lived, but the bearer token the API wants is derived from them
+and expires (`expires_in`, typically an hour). So the dev server performs the OAuth
+`client_credentials` exchange itself, caches the token, and refreshes it a minute before expiry —
+you set the pair once. For an on-prem Leader or a token you already hold, set `CRIBL_DEV_TOKEN`
+instead; it takes precedence, and the `Bearer ` prefix is added for you.
+
+**Why none of those carry a `VITE_` prefix:** Vite inlines every `VITE_`-prefixed variable into
+the built bundle, so a `VITE_CRIBL_AUTH_TOKEN` set while `npm run package` ran would be compiled
+into `static/assets/index-*.js` and shipped inside the `.tgz`. Unprefixed, they stay server-side —
+`installDevAuthMiddleware` in `vite.config.ts` attaches the `Authorization` header before the
+proxy forwards the request. (It has to be middleware rather than the proxy's `proxyReq` hook:
+minting a token is asynchronous and that hook is not.) `criblRuntime.ts` has no `import.meta.env`
+token fallback at all, and `criblRuntime.test.ts` fails if one is added back.
 
 The three stage colours are categorical slots 1/3/2 of the data-viz reference palette, validated
 as a set against the app surface on the all-pairs pairlist — the right pairlist for a graph, where

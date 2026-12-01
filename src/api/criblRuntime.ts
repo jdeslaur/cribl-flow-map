@@ -24,14 +24,18 @@ export function getCriblApiUrl(): string {
   return APP_PLATFORM_API_BASE
 }
 
+/**
+ * The only token this App ever holds is the one the Cribl platform injects onto `window`.
+ *
+ * There is deliberately no `import.meta.env` fallback. Vite inlines every `VITE_`-prefixed
+ * variable into the built bundle, so a `VITE_CRIBL_AUTH_TOKEN` set while `npm run package` ran
+ * would be compiled into `static/assets/index-*.js` and shipped inside the .tgz. For local
+ * development the Vite dev proxy attaches `CRIBL_DEV_TOKEN` server-side instead — unprefixed, so
+ * it is never exposed to client code. See the `configure` hook in vite.config.ts.
+ */
 export function getCriblAuthToken(): string {
   const injected = injectedGlobal('CRIBL_AUTH_TOKEN')
-  if (injected?.trim()) return injected.trim()
-  const env =
-    typeof import.meta !== 'undefined' && typeof import.meta.env?.VITE_CRIBL_AUTH_TOKEN === 'string'
-      ? import.meta.env.VITE_CRIBL_AUTH_TOKEN.trim()
-      : ''
-  return env
+  return injected?.trim() ?? ''
 }
 
 export function isAppPlatformHosted(): boolean {
