@@ -2,6 +2,11 @@ node_modules/
 dist/
 .pack-staging/
 
+# Editor swap/backup files — never meaningful content, just noise from an open session.
+*.swp
+*.swo
+*~
+
 # Local dev config. `vite.config.ts` reads VITE_CRIBL_BASE_URL from here, and
 # VITE_CRIBL_AUTH_TOKEN is a real bearer token for a real Leader — never commit it.
 .env
@@ -11,3 +16,8 @@ dist/
 # Build output of `npm run package`. Regenerated from dist/ on every run, so
 # committing it would only ever be a stale copy of what the tree already builds.
 *.tgz
+
+# Personal Leader URL and dev bearer token for local testing. Usually covered by a
+# global git ignore too, but that protects only the machine it is configured on —
+# this line is what protects anyone who clones the repo.
+.claude/settings.local.json

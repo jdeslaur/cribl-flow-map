@@ -7,7 +7,17 @@
  *     ├── proxies.yml
  *     └── static/        (Vite dist/)
  *
- * Usage: npm run package
+ * Usage:
+ *   npm run package                  bump the patch version (the Cribl scaffold's default)
+ *   npm run package -- --minor       bump the minor version
+ *   npm run package -- --major       bump the major version
+ *   npm run package -- --version x.y.z
+ *   npm run package -- --no-bump     repackage the current version, for a rebuild
+ *
+ * The version is bumped because Cribl compares it on **Upgrade**: shipping two archives with the
+ * same version leaves an administrator unable to tell them apart, and the upgrade may be refused.
+ * package.json and manifest.yml are written together — manifest.yml is the one Cribl displays and
+ * compares, so a drift between them is worse than no bump at all.
  */
 
 import fs from 'node:fs'
@@ -27,6 +37,68 @@ function copyDir(src, dest) {
 
 const pkgPath = path.join(root, 'package.json')
 const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'))
+const manifestPathEarly = path.join(root, 'manifest.yml')
+
+/**
+ * Decide the version for this build.
+ *
+ * Precedence, highest first: `--version` (exact override) > `--no-bump` (freeze) >
+ * `--major` > `--minor` > default (patch). Only one flag is ever acted on even if several are
+ * passed — e.g. `--major --minor` bumps major only — so a build is never ambiguous about which
+ * part moved.
+ *
+ * `current` must already be valid semver (`package.json` is this script's own source of truth,
+ * written by npm/this script, so a malformed value there means something else broke upstream).
+ * Failing loudly here is deliberate: silently coercing "0.2" to "0.2.0" would hide that corruption
+ * instead of surfacing it.
+ */
+function bumpVersion(current, argv) {
+  const SEMVER = /^(\d+)\.(\d+)\.(\d+)$/
+
+  if (argv.includes('--version')) {
+    const next = argv[argv.indexOf('--version') + 1]
+    if (!next || !SEMVER.test(next)) {
+      console.error(`--version requires a semver value like 1.2.3, got: ${next ?? '(none)'}`)
+      process.exit(1)
+    }
+    return next
+  }
+
+  if (argv.includes('--no-bump')) return current
+
+  const m = SEMVER.exec(current)
+  if (!m) {
+    console.error(`package.json version "${current}" is not valid semver (expected x.y.z).`)
+    process.exit(1)
+  }
+  const [major, minor, patch] = m.slice(1).map(Number)
+
+  if (argv.includes('--major')) return `${major + 1}.0.0`
+  if (argv.includes('--minor')) return `${major}.${minor + 1}.0`
+  return `${major}.${minor}.${patch + 1}`
+}
+
+const previousVersion = pkg.version
+const nextVersion = bumpVersion(previousVersion, process.argv.slice(2))
+
+if (nextVersion !== previousVersion) {
+  pkg.version = nextVersion
+  fs.writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`)
+
+  const manifestText = fs.readFileSync(manifestPathEarly, 'utf8')
+  if (!/^version:\s*\S+/m.test(manifestText)) {
+    console.error('manifest.yml has no `version:` line to update.')
+    process.exit(1)
+  }
+  fs.writeFileSync(
+    manifestPathEarly,
+    manifestText.replace(/^version:\s*\S+/m, `version: ${nextVersion}`),
+    'utf8',
+  )
+  console.log(`Version ${previousVersion} → ${nextVersion}  (package.json + manifest.yml)`)
+} else {
+  console.log(`Version ${previousVersion} (not bumped)`)
+}
 
 console.log('Building App…')
 execSync('npm run build', { cwd: root, stdio: 'inherit' })

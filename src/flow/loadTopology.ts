@@ -7,7 +7,11 @@ import type { CriblFetchOptions } from '../api/criblClient'
 import { fetchSources, type FlowSource } from '../api/inputs'
 import { fetchDestinations, type FlowDestination } from '../api/outputs'
 import { fetchDefaultRoutesTable, fetchPipelinesList } from '../api/routesTopology'
-import { fetchMonitoringMetricsPack, type MonitoringMetricsPack } from '../api/metricsPack'
+import {
+  explainNoMetrics,
+  fetchMonitoringMetricsPack,
+  type MonitoringMetricsPack,
+} from '../api/metricsPack'
 import {
   collectInputIdsReferencedByRoutes,
   collectOutputIdsReferencedByRoutes,
@@ -76,8 +80,13 @@ export async function loadTopology(
       collectPipelineIdsReferencedByRoutes(routesRes.routes),
     )
     if (metrics.source === 'none') {
+      /*
+        Say which of the three it was. "No metrics available" on its own is unactionable: a
+        permissions refusal, a Cribl version that serves metrics elsewhere, and a Worker Group
+        that simply has no traffic yet all land here and need completely different responses.
+      */
       warnings.push(
-        'No throughput metrics available for this group — nodes and edges show topology only.',
+        `No throughput metrics for this group — ${explainNoMetrics(metrics.attempts ?? [])} Nodes and edges show topology only.`,
       )
       metrics = null
     }

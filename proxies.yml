@@ -1,5 +1,39 @@
-# This App talks only to the Cribl control-plane API it is installed into, using the bearer
-# token the platform injects. There is no upstream third-party API, so there is nothing to
-# reverse-proxy and no secret to keep out of the browser. The file exists because
-# scripts/package-app.mjs ships one either way.
+# Reverse-proxy targets the Cribl platform provisions for this App at install time.
+#
+# The App needs none of these to draw the flow map — it talks only to the Cribl control-plane API
+# using the bearer token the platform injects. They exist for P99 breach alerting, where the point
+# is that the webhook host and its credentials stay server-side instead of in the browser.
+#
+# IMPORTANT: this file is read when the App is installed. Changing a baseUrl means editing it here
+# and reinstalling; it cannot be changed from the running App. Settings → P99 breach alerts offers
+# a direct-URL mode for that reason, though most SaaS webhook endpoints reject browser requests
+# (CORS) and only work through a proxy.
+#
+# Both entries are commented out on purpose. A live entry with a placeholder host would be
+# provisioned and then answer 502, which is harder to diagnose than an absent proxy — the App
+# detects a missing proxy and names this file.
+
+# Where breach webhooks are sent. The App POSTs to
+#   ${CRIBL_API_URL}/p/cribl-flow-map/proxy/alert-webhook<path>
+# with <path> coming from Settings, so the secret part of a webhook URL can live either here or
+# there. Put anything you would not want in a browser here.
+#
+# alert-webhook:
+#   baseUrl: https://hooks.slack.com
+#   headers:
+#     - name: Content-Type
+#       value: application/json
+
+# Optional second sink: a Cribl HTTP Source, so a real Cribl pipeline handles delivery and
+# fan-out rather than the browser. Makes delivery durable — detection still only happens while
+# the App is open.
+#
+# breach-sink:
+#   baseUrl: https://<leader-or-worker>:10080
+#   headers:
+#     - name: Authorization
+#       value: 'Bearer <http-source-token>'
+#     - name: Content-Type
+#       value: application/json
+
 {}

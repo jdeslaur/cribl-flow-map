@@ -4,14 +4,20 @@ import { buildFlowGraph } from '../flow/buildFlowGraph'
 import { layoutColumns } from '../flow/layoutColumns'
 import { loadTopology, type Topology } from '../flow/loadTopology'
 import { clearSavedLayout, loadSavedLayout, mergeLayout, saveLayout, type SavedLayout } from '../flow/layoutStorage'
-import { sampleTopology } from '../flow/fixtures/sampleTopology'
+import { sampleHistorySeries, sampleTopology } from '../flow/fixtures/sampleTopology'
+import { computeAllStats, type EntityStats } from '../flow/throughputStats'
+import { useAlertConfig } from '../context/AlertConfigContext'
+import { useThroughputAlerts } from '../alerts/useThroughputAlerts'
 import { FlowCanvas } from '../components/FlowCanvas'
 import { FlowTable } from '../components/FlowTable'
+import { ThroughputTable } from '../components/ThroughputTable'
+import { AlertStatusStrip } from '../components/AlertStatusStrip'
+import { HistoryDiagnosticsPanel } from '../components/HistoryDiagnosticsPanel'
 import { Legend } from '../components/Legend'
 import { formatHttpErrorMessage } from '../utils/formatHttpError'
 
 type LoadState = 'idle' | 'loading' | 'ok' | 'error'
-type View = 'graph' | 'table'
+type View = 'graph' | 'table' | 'throughput'
 
 const EMPTY_TOPOLOGY: Topology = {
   sources: [],
@@ -65,6 +71,7 @@ function Button({
 
 export default function FlowMapPage() {
   const { settings, settingsHydrated, updateSettings, fetchOptions, canFetchCribl } = useSettings()
+  const { alertSettings, historyConfig, configHydrated } = useAlertConfig()
   const group = settings.workerGroup.trim() || 'default'
 
   const [status, setStatus] = useState<LoadState>('idle')
@@ -74,6 +81,8 @@ export default function FlowMapPage() {
   const [view, setView] = useState<View>('graph')
   const [saved, setSaved] = useState<SavedLayout>({})
   const [groupDraft, setGroupDraft] = useState(group)
+  /** Synthetic history, set only by "Load sample topology". */
+  const [sampleStats, setSampleStats] = useState<Map<string, EntityStats> | null>(null)
 
   // Saved positions are also held in a ref so a drag can merge into the latest value without
   // the save callback having to change identity on every move.
@@ -88,6 +97,7 @@ export default function FlowMapPage() {
     setStatus('loading')
     setError(null)
     setIsSample(false)
+    setSampleStats(null)
     try {
       const [t, layout] = await Promise.all([
         loadTopology(group, fetchOptions),
@@ -107,24 +117,46 @@ export default function FlowMapPage() {
     void load()
   }, [settingsHydrated, canFetchCribl, load])
 
+  const alerts = useThroughputAlerts({
+    workerGroup: group,
+    searchWorkerGroup: settings.searchWorkerGroup,
+    fetchOptions,
+    historyConfig,
+    alertSettings,
+    ready: settingsHydrated && configHydrated,
+    // Sample mode is self-contained synthetic data; running Search jobs behind it would be
+    // both pointless and misleading about where the numbers came from.
+    canFetch: canFetchCribl && !isSample,
+  })
+
   const loadSample = useCallback(() => {
     setTopology({ ...sampleTopology, warnings: [], routesApiPath: null })
     setSaved({})
     setIsSample(true)
     setError(null)
     setStatus('ok')
-  }, [])
+    setSampleStats(
+      computeAllStats(sampleHistorySeries(), Date.now(), {
+        quantile: alertSettings.quantile,
+        minHoursForP99: alertSettings.minHoursForP99,
+        minBytesPerHour: alertSettings.minBytesPerHour,
+      }),
+    )
+  }, [alertSettings.quantile, alertSettings.minHoursForP99, alertSettings.minBytesPerHour])
+
+  const history = isSample ? sampleStats : alerts.stats
 
   const graph = useMemo(
     () =>
       buildFlowGraph({
         ...topology,
+        history,
         options: {
           expandUniversal: settings.expandUniversal,
           showDisabled: settings.showDisabled,
         },
       }),
-    [topology, settings.expandUniversal, settings.showDisabled],
+    [topology, history, settings.expandUniversal, settings.showDisabled],
   )
 
   const layout = useMemo(
@@ -213,6 +245,13 @@ export default function FlowMapPage() {
         <Button onClick={() => setView('table')} active={view === 'table'}>
           Table
         </Button>
+        <Button
+          onClick={() => setView('throughput')}
+          active={view === 'throughput'}
+          title="Rolling 24h and 7d averages, the P99 threshold, and why each entity is or is not alerting."
+        >
+          Throughput
+        </Button>
 
         <Button onClick={resetLayout} title="Discard dragged positions and recompute the layout.">
           Reset layout
@@ -266,6 +305,28 @@ export default function FlowMapPage() {
         </div>
       )}
 
+      {(alertSettings.enabled || view === 'throughput') && (
+        <AlertStatusStrip
+          alerts={alerts}
+          settings={alertSettings}
+          stats={history ?? new Map()}
+          isSample={isSample}
+        />
+      )}
+
+      {!isSample && view === 'throughput' && (
+        <HistoryDiagnosticsPanel diagnostics={alerts.diagnostics} />
+      )}
+
+      {!isSample && view === 'throughput' && alerts.error && (
+        <div
+          className="rounded-lg border px-3 py-2 text-[12px]"
+          style={{ borderColor: 'var(--fm-warn)', background: 'var(--fm-panel)', color: 'var(--fm-text)' }}
+        >
+          ⚠ Throughput history unavailable: {alerts.error}
+        </div>
+      )}
+
       {/*
         The graph comes first and takes every spare pixel; the legend and the stats line sit
         below it. Stacking them above pushed the canvas into a ~120px strip at common window
@@ -277,7 +338,7 @@ export default function FlowMapPage() {
         height the page scrolls instead of crushing the graph.
       */}
       <div className="min-h-[26rem] flex-1">
-        {!hasGraph ? (
+        {!hasGraph && view !== 'throughput' ? (
           <div
             className="flex h-full items-center justify-center rounded-lg border text-[13px]"
             style={{ borderColor: 'var(--fm-border)', color: 'var(--fm-muted)' }}
@@ -293,9 +354,13 @@ export default function FlowMapPage() {
           >
             <FlowCanvas graph={graph} layout={layout} onNodeMoved={onNodeMoved} />
           </div>
-        ) : (
+        ) : view === 'table' ? (
           <div className="h-full overflow-auto">
             <FlowTable graph={graph} />
+          </div>
+        ) : (
+          <div className="h-full overflow-auto">
+            <ThroughputTable stats={history ?? new Map()} />
           </div>
         )}
       </div>
