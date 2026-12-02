@@ -1,5 +1,7 @@
 # Flow Map
 
+**Repo:** https://github.com/jdeslaur/cribl-flow-map
+
 A Cribl App that draws one Worker Group's **Sources → Pipelines → Destinations** as a draggable,
 zoomable node-link graph, with the routing table folded into edge hover — plus rolling 24h/7d
 throughput and optional P99 breach alerting.
