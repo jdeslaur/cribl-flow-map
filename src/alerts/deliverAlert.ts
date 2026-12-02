@@ -29,11 +29,13 @@ export type BreachPayload = {
 }
 
 /**
- * Stamped into every payload so a consumer can tell which build produced it. Kept in step with
- * package.json and manifest.yml by `deliverAlert.version.test.ts` — a payload claiming the wrong
- * version is worse than one with no version at all.
+ * Stamped into every payload so a consumer can tell which build produced it.
+ *
+ * Injected from package.json by Vite's `define`, rather than written here: `npm run package`
+ * bumps the version on every build, and a payload claiming the wrong version is worse than one
+ * carrying no version at all.
  */
-export const APP_VERSION = '0.2.0'
+export const APP_VERSION: string = __APP_VERSION__
 
 export function buildBreachPayload(
   stats: EntityStats,

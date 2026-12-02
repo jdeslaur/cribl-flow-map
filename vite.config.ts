@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import dns from 'node:dns'
 import type { IncomingMessage } from 'node:http'
 /// <reference types="vitest/config" />
@@ -241,12 +242,20 @@ function criblDevProxyPlugin() {
   }
 }
 
+/**
+ * Injected so `APP_VERSION` cannot drift from the released version. `scripts/package-app.mjs`
+ * bumps package.json and manifest.yml together; this makes the value the App stamps into every
+ * webhook payload follow automatically, with nothing to remember.
+ */
+const pkgVersion = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   const criblTarget = env.VITE_CRIBL_BASE_URL || 'http://127.0.0.1:9000'
 
   return {
     base: './',
+    define: { __APP_VERSION__: JSON.stringify(pkgVersion) },
     plugins: [tailwindcss(), react(), criblDevProxyPlugin()],
     server: {
       /* Vite does not read PORT itself; honouring it lets a launcher assign a free port. */

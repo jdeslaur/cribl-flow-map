@@ -2,6 +2,11 @@ node_modules/
 dist/
 .pack-staging/
 
+# Editor swap/backup files — never meaningful content, just noise from an open session.
+*.swp
+*.swo
+*~
+
 # Local dev config. `vite.config.ts` reads VITE_CRIBL_BASE_URL from here, and
 # VITE_CRIBL_AUTH_TOKEN is a real bearer token for a real Leader — never commit it.
 .env

@@ -2,18 +2,21 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { APP_VERSION } from './deliverAlert'
 
+const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'))
+const manifest = readFileSync(new URL('../../manifest.yml', import.meta.url), 'utf8')
+
 /**
- * `APP_VERSION` is stamped into every outgoing payload, and nothing at runtime would notice if it
- * drifted from the actual release. This is the thing that notices.
+ * `manifest.yml` carries the version Cribl shows in the Installed list and compares on Upgrade,
+ * while package.json names the .tgz. They are separate files, so nothing but this stops them
+ * drifting — and an Upgrade that reuses a version number is the failure it prevents.
  */
-describe('APP_VERSION', () => {
-  it('matches package.json', () => {
-    const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'))
+describe('version', () => {
+  it('is injected from package.json, not hardcoded', () => {
     expect(APP_VERSION).toBe(pkg.version)
+    expect(APP_VERSION).toMatch(/^\d+\.\d+\.\d+/)
   })
 
   it('matches manifest.yml', () => {
-    const manifest = readFileSync(new URL('../../manifest.yml', import.meta.url), 'utf8')
-    expect(manifest).toContain(`version: ${APP_VERSION}`)
+    expect(manifest).toContain(`version: ${pkg.version}`)
   })
 })
