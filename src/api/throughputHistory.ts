@@ -81,12 +81,15 @@ export const defaultHistoryConfig: HistoryConfig = {
   timeField: '_time',
   workerGroupField: '__worker_group',
   /*
-    `#input` / `#output` are how the internal metrics snapshot dimensions arrive — see
-    `inputIdFromMetricModel` / `outputIdFromMetricModel` in metricsPack.ts. The unprefixed names
-    are the promoted-field form. Both are tried because which one appears depends on the version.
+    `#input` / `#output` are how the internal metrics *snapshot* API names these dimensions (see
+    `inputIdFromMetricModel` in metricsPack.ts) — but they are not bare identifiers, and we do not
+    have a confirmed syntax for referencing a non-identifier field in a Cribl Search query. A
+    backtick-quoting attempt here was live-tested and rejected by Cribl Search's parser
+    ("KustoError: token recognition error at: '`'"), so it is not used. Only the bare-identifier
+    form is listed; `coalesceExpr` drops anything else rather than guess at escaping syntax again.
   */
-  sourceFields: ['#input', 'input'],
-  destFields: ['#output', 'output'],
+  sourceFields: ['input'],
+  destFields: ['output'],
   sourceMetricNames: ['source.in_bytes', 'total.in_bytes'],
   destMetricNames: ['total.out_bytes'],
   lookbackDays: 7,
@@ -97,19 +100,36 @@ function q(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
 }
 
-/**
- * Backtick-quote a field name when it is not a bare identifier. `#input` is not, and an unquoted
- * `#` starts a comment in Cribl Search — so this is what stops the query silently truncating.
- */
-export function quoteField(field: string): string {
-  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(field) ? field : `\`${field}\``
+/** A field name safe to reference bare, with no quoting, in a Cribl Search query. */
+export function isBareIdentifier(field: string): boolean {
+  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(field)
 }
 
+/**
+ * Pass a bare identifier through unchanged.
+ *
+ * This used to backtick-quote anything else (`` `#input` ``), on the assumption that Cribl
+ * Search's Kusto-derived grammar supported backtick-quoted identifiers the way MySQL does. A live
+ * query proved that assumption wrong — Cribl Search's parser rejected it outright
+ * ("KustoError: token recognition error at: '`'") — and Cribl's own docs document no bracket or
+ * other quoting syntax for this either. Rather than guess at a second unverified escape mechanism
+ * and risk failing the same way, this only ever emits what it is given, and callers with a list
+ * of candidates (`coalesceExpr`) drop anything that is not already safe instead of routing it
+ * through here.
+ */
+export function quoteField(field: string): string {
+  return field
+}
+
+/**
+ * Build `coalesce(a, b, …)` from whichever candidates are bare identifiers, silently dropping any
+ * that are not — see `quoteField` for why nothing here attempts to escape one instead.
+ */
 export function coalesceExpr(fields: string[]): string {
-  const usable = fields.map((f) => f.trim()).filter(Boolean)
+  const usable = fields.map((f) => f.trim()).filter((f) => f && isBareIdentifier(f))
   if (usable.length === 0) return 'entity'
-  if (usable.length === 1) return quoteField(usable[0])
-  return `coalesce(${usable.map(quoteField).join(', ')})`
+  if (usable.length === 1) return usable[0]
+  return `coalesce(${usable.join(', ')})`
 }
 
 export function buildHistoryQuery(cfg: HistoryConfig, scope: HistoryScope): string {

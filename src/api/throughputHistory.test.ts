@@ -4,28 +4,45 @@ import {
   buildHistoryQuery,
   coalesceExpr,
   defaultHistoryConfig,
+  isBareIdentifier,
   lookbackEarliest,
   parseHistoryRows,
   quoteField,
 } from './throughputHistory'
 
-describe('quoteField', () => {
-  it('leaves a bare identifier alone', () => {
-    expect(quoteField('value')).toBe('value')
-    expect(quoteField('_time')).toBe('_time')
+/**
+ * A backtick-quoting attempt here was live-tested against a real Cribl.Cloud deployment and
+ * rejected by the parser outright: `{"message":"token recognition error at: '\`'; ...
+ * \"name\":\"KustoError\"}`. These tests exist so that failure can never happen again.
+ */
+describe('isBareIdentifier', () => {
+  it('accepts a plain identifier and rejects anything that would need escaping', () => {
+    expect(isBareIdentifier('value')).toBe(true)
+    expect(isBareIdentifier('_time')).toBe(true)
+    expect(isBareIdentifier('#input')).toBe(false)
+    expect(isBareIdentifier('my field')).toBe(false)
   })
+})
 
-  it('backtick-quotes anything that is not', () => {
-    // Unquoted, `#input` would start a comment and silently truncate the query.
-    expect(quoteField('#input')).toBe('`#input`')
-    expect(quoteField('my field')).toBe('`my field`')
+describe('quoteField', () => {
+  it('passes a field name through unchanged', () => {
+    // There is no confirmed Cribl Search syntax for escaping a non-identifier field name, so this
+    // never attempts one — callers with a list of candidates (coalesceExpr) drop the unsafe ones
+    // instead of routing them through here.
+    expect(quoteField('value')).toBe('value')
+    expect(quoteField('#input')).toBe('#input')
   })
 })
 
 describe('coalesceExpr', () => {
   it('emits a bare field for one candidate and coalesce for several', () => {
     expect(coalesceExpr(['input'])).toBe('input')
-    expect(coalesceExpr(['#input', 'input'])).toBe('coalesce(`#input`, input)')
+    expect(coalesceExpr(['input', 'alt_input'])).toBe('coalesce(input, alt_input)')
+  })
+
+  it('drops a candidate that is not a bare identifier rather than try to escape it', () => {
+    expect(coalesceExpr(['#input', 'input'])).toBe('input')
+    expect(coalesceExpr(['#input', '#also_bad'])).toBe('entity')
   })
 
   it('ignores blanks and survives an empty list', () => {
@@ -35,11 +52,11 @@ describe('coalesceExpr', () => {
 })
 
 describe('buildHistoryQuery', () => {
-  it('builds an hourly source rollup with quoted dimension fields', () => {
+  it('builds an hourly source rollup with the bare dimension field', () => {
     const q = buildHistoryQuery(defaultHistoryConfig, 'source')
     expect(q).toContain('dataset="cribl_metrics"')
     expect(q).toContain('metric in ("source.in_bytes", "total.in_bytes")')
-    expect(q).toContain('extend entity=coalesce(`#input`, input)')
+    expect(q).toContain('extend entity=input')
     expect(q).toContain('bucket=bin(_time, 1h)')
     expect(q).toContain('sort by bucket asc')
   })
@@ -47,8 +64,25 @@ describe('buildHistoryQuery', () => {
   it('uses the output dimension and metric for the destination scope', () => {
     const q = buildHistoryQuery(defaultHistoryConfig, 'destination')
     expect(q).toContain('metric in ("total.out_bytes")')
-    expect(q).toContain('coalesce(`#output`, output)')
+    expect(q).toContain('extend entity=output')
     expect(q).not.toContain('#input')
+    expect(q).not.toContain('#output')
+  })
+
+  it('never emits a backtick, for any scope, with the config as shipped', () => {
+    // The regression test for the live failure: whatever the query construction does, it must
+    // never again produce a token Cribl Search's parser rejects.
+    expect(buildHistoryQuery(defaultHistoryConfig, 'source')).not.toContain('`')
+    expect(buildHistoryQuery(defaultHistoryConfig, 'destination')).not.toContain('`')
+  })
+
+  it('never emits a backtick even if Settings is configured with a non-identifier field name', () => {
+    const q = buildHistoryQuery(
+      { ...defaultHistoryConfig, sourceFields: ['#input', 'weird field', 'input'] },
+      'source',
+    )
+    expect(q).not.toContain('`')
+    expect(q).toContain('entity=input')
   })
 
   it('aggregates with max, not sum, across equivalent metric names', () => {
