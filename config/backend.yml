@@ -1,0 +1,14 @@
+runtime: js
+endpoints:
+  - name: check-breaches
+    script: backend/check-breaches.ts
+    description: >-
+      Checks every source and destination against its rolling P99 and sends a breach to the
+      configured webhook and/or Cribl HTTP Source. Runs on the schedule in config/schedules.yml,
+      and can also be triggered manually by POSTing to this endpoint — useful for confirming a
+      destination is configured correctly without waiting for the next scheduled tick.
+    # Default is 30s / 256MB. A 7-day Search job across sources and destinations, plus up to a
+    # few HTTP sends, comfortably fits in the default memory but can run long if Search is slow
+    # to return — give it real headroom rather than let a slow tick fail outright.
+    timeout: 120
+    memory: 256

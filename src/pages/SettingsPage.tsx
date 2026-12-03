@@ -3,7 +3,7 @@ import { useSettings } from '../context/SettingsContext'
 import { isAppPlatformHosted } from '../api/criblRuntime'
 import { useAlertConfig } from '../context/AlertConfigContext'
 import { formatBytes } from '../utils/formatBytes'
-import { MIN_EVALUATE_INTERVAL_MS, PACK_ID } from '../alerts/alertSettings'
+import { MIN_EVALUATE_INTERVAL_MS, suggestCriblSourceUrl } from '../alerts/alertSettings'
 import { deliverAlert, buildBreachPayload, describeDelivery } from '../alerts/deliverAlert'
 import type { EntityStats } from '../flow/throughputStats'
 
@@ -95,7 +95,7 @@ function Card({ title, children }: { title: string; children: React.ReactNode })
 }
 
 export default function SettingsPage() {
-  const { settings, normalizedApiBase, updateSettings, resetSettings, fetchOptions } = useSettings()
+  const { settings, normalizedApiBase, updateSettings, resetSettings } = useSettings()
   const {
     alertSettings: a,
     historyConfig: h,
@@ -106,6 +106,10 @@ export default function SettingsPage() {
   const [groupDraft, setGroupDraft] = useState(settings.workerGroup)
   const [testResult, setTestResult] = useState<string | null>(null)
   const [testing, setTesting] = useState(false)
+  const suggestedCriblSourceUrl = suggestCriblSourceUrl(
+    normalizedApiBase,
+    typeof window !== 'undefined' ? window.location.origin : undefined,
+  )
 
   useEffect(() => {
     setGroupDraft(settings.workerGroup)
@@ -127,7 +131,7 @@ export default function SettingsPage() {
     }
     const payload = buildBreachPayload(sample, settings.workerGroup, a.quantile, Date.now(), true)
     try {
-      setTestResult(describeDelivery(await deliverAlert(payload, a, fetchOptions)))
+      setTestResult(describeDelivery(await deliverAlert(payload, a)))
     } finally {
       setTesting(false)
     }
@@ -259,9 +263,12 @@ export default function SettingsPage() {
             className="rounded-md border px-3 py-2"
             style={{ borderColor: 'var(--fm-warn)', color: 'var(--fm-text)' }}
           >
-            ⚠ <strong>Alerts only evaluate while this App is open in a browser.</strong> A Cribl App
-            is static assets running in the viewer's browser — there is no server-side scheduler, so
-            closing the tab stops detection. Treat this as an investigation aid, not as monitoring.
+            ⚠ <strong>This page's "Evaluate every" loop only runs while this App is open in a
+            browser.</strong> For detection that runs with nobody watching, this App also ships a
+            scheduled backend function (see <span className="font-mono">config/schedules.yml</span>)
+            that checks the same threshold on a server-side cron — both share the same cooldown
+            state, so they never double-alert. The browser loop is still useful on its own for live
+            investigation and for <strong>Send test alert</strong> below.
           </div>
 
           <label className="flex items-start gap-2">
@@ -314,88 +321,49 @@ export default function SettingsPage() {
             />
           </div>
 
-          <div className="flex flex-col gap-2">
-            <span style={{ color: 'var(--fm-muted)' }}>Delivery</span>
-            <label className="flex items-center gap-2">
-              <input
-                type="radio"
-                name="delivery"
-                checked={a.delivery === 'proxy'}
-                onChange={() => updateAlertSettings({ delivery: 'proxy' })}
-              />
-              <span>
-                <strong>Cribl proxy</strong>{' '}
-                <span style={{ color: 'var(--fm-muted)' }}>
-                  — the browser only calls Cribl; the webhook host and any auth header stay
-                  server-side in <span className="font-mono">proxies.yml</span>. That file is read at
-                  install time, so changing the host means editing it and reinstalling the App.
-                </span>
-              </span>
-            </label>
-            {a.delivery === 'proxy' && (
-              <div className="ml-6 flex flex-wrap gap-4">
-                <TextField label="Proxy name" value={a.proxyName} onCommit={(v) => updateAlertSettings({ proxyName: v })} />
-                <TextField
-                  label="Path"
-                  value={a.proxyPath}
-                  onCommit={(v) => updateAlertSettings({ proxyPath: v })}
-                  width="20rem"
-                  hint={`appended to the proxy baseUrl · /p/${PACK_ID}/proxy/${a.proxyName || '<name>'}${a.proxyPath || ''}`}
-                />
-              </div>
-            )}
-
-            <label className="flex items-center gap-2">
-              <input
-                type="radio"
-                name="delivery"
-                checked={a.delivery === 'direct'}
-                onChange={() => updateAlertSettings({ delivery: 'direct' })}
-              />
-              <span>
-                <strong>Direct URL</strong>{' '}
-                <span style={{ color: 'var(--fm-muted)' }}>
-                  — changeable without a reinstall, but the request comes from the browser. Slack,
-                  PagerDuty and most SaaS hooks reject browser origins (CORS) and will fail. The URL
-                  is stored in the App's KV store, so treat a secret-bearing URL accordingly.
-                </span>
-              </span>
-            </label>
-            {a.delivery === 'direct' && (
-              <div className="ml-6">
-                <TextField
-                  label="Webhook URL"
-                  value={a.directUrl}
-                  onCommit={(v) => updateAlertSettings({ directUrl: v })}
-                  width="30rem"
-                  hint="Use Send test alert below to find out whether your endpoint accepts browser requests."
-                />
-              </div>
-            )}
+          <div
+            className="rounded-md border px-3 py-2 text-[11px]"
+            style={{ borderColor: 'var(--fm-border)', color: 'var(--fm-muted)' }}
+          >
+            Both destinations below are called directly — <span className="font-mono">fetch(url)</span> —
+            not through any constructed proxy path. The <strong>first time</strong> a given host is
+            called, an Organization administrator must authorize it once in Cribl's own{' '}
+            <strong>App Settings &gt; External API Access</strong> (outside this App) — a host not
+            yet declared in <span className="font-mono">proxies.yml</span> or approved there is
+            refused, which is Cribl's own access control, not a bug here.
           </div>
 
-          <label className="flex items-start gap-2">
-            <input
-              type="checkbox"
-              checked={a.emitToCriblSource}
-              onChange={(e) => updateAlertSettings({ emitToCriblSource: e.target.checked })}
-              className="mt-0.5"
+          <div className="flex flex-col gap-1.5">
+            <TextField
+              label="Webhook URL"
+              value={a.webhookUrl}
+              onCommit={(v) => updateAlertSettings({ webhookUrl: v })}
+              width="30rem"
+              hint="Optional. Slack, PagerDuty, etc. Most SaaS webhooks reject browser requests (CORS) — Send test alert below will tell you if this one does."
             />
-            <span>
-              <strong>Also emit into a Cribl HTTP Source.</strong>{' '}
-              <span style={{ color: 'var(--fm-muted)' }}>
-                Sends the same payload through a second proxy so a real Cribl pipeline handles
-                delivery and fan-out. This makes delivery durable; detection still needs this App
-                open.
-              </span>
-            </span>
-          </label>
-          {a.emitToCriblSource && (
-            <div className="ml-6 flex flex-wrap gap-4">
-              <TextField label="Proxy name" value={a.criblSourceProxyName} onCommit={(v) => updateAlertSettings({ criblSourceProxyName: v })} />
-              <TextField label="Path" value={a.criblSourcePath} onCommit={(v) => updateAlertSettings({ criblSourcePath: v })} width="16rem" />
-            </div>
-          )}
+            <TextField
+              label="Cribl Source URL"
+              value={a.criblSourceUrl}
+              onCommit={(v) => updateAlertSettings({ criblSourceUrl: v })}
+              width="30rem"
+              hint="Optional. The cribl_http Source on this same Stream instance — e.g. :10080/cribl/_bulk."
+            />
+            {/*
+              normalizedApiBase is `/api/v1` — no host at all — in the hosted case, which is the
+              common one. window.location.origin is the fallback for exactly that: once this
+              App's page has loaded, its own origin already is the Cribl host.
+            */}
+            {!a.criblSourceUrl.trim() && suggestedCriblSourceUrl && (
+              <button
+                type="button"
+                onClick={() => updateAlertSettings({ criblSourceUrl: suggestedCriblSourceUrl })}
+                className="self-start rounded-md border px-2 py-1 text-[11px]"
+                style={{ borderColor: 'var(--fm-border)', background: 'var(--fm-panel-2)', color: 'var(--fm-text)' }}
+              >
+                Suggest: {suggestedCriblSourceUrl}
+              </button>
+            )}
+          </div>
 
           <div className="flex flex-wrap items-center gap-3">
             <button

@@ -108,7 +108,7 @@ export function useThroughputAlerts(args: {
   const send = useCallback(
     async (nodeId: string, s: EntityStats, nowMs: number): Promise<boolean> => {
       const payload = buildBreachPayload(s, workerGroup, alertSettings.quantile, nowMs)
-      const result = await deliverAlert(payload, alertSettings, fetchOptions)
+      const result = await deliverAlert(payload, alertSettings)
       const ok = deliverySucceeded(result)
       setSent((prev) =>
         [
@@ -240,7 +240,7 @@ export function useThroughputAlerts(args: {
         breach: true,
       }
     const payload = buildBreachPayload(sample, workerGroup, alertSettings.quantile, nowMs, true)
-    const result = await deliverAlert(payload, alertSettings, fetchOptions)
+    const result = await deliverAlert(payload, alertSettings)
     const summary = describeDelivery(result)
     setSent((prev) =>
       [

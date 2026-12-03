@@ -1,6 +1,11 @@
 node_modules/
 dist/
 .pack-staging/
+# Output of the real `@cribl/apps` CLI (`apps build` / `apps package`), used to verify the
+# backend function bundles correctly — not this project's own packaging path. See the open
+# question in the Flow Map README about which packaging tool this project should actually use.
+build/
+backend-build/
 
 # Editor swap/backup files — never meaningful content, just noise from an open session.
 *.swp

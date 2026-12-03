@@ -1,8 +1,9 @@
 import { kvGet, kvPut } from '../api/kvStore'
-import { defaultHistoryConfig, type HistoryConfig } from '../api/throughputHistory'
+// From the pure module directly, not from `throughputHistory.ts` — this file is imported by the
+// backend function too, and `throughputHistory.ts` pulls in `criblClient.ts`'s Vite-specific
+// `import.meta.env` usage through `searchJobs.ts`, which risks the backend's CommonJS bundler.
+import { defaultHistoryConfig, type HistoryConfig } from '../api/throughputHistoryQuery'
 import { defaultStatsOptions } from '../flow/throughputStats'
-
-export type DeliveryMode = 'proxy' | 'direct'
 
 export const PACK_ID = 'cribl-flow-map'
 
@@ -16,22 +17,37 @@ export type AlertSettings = {
   quantile: number
   minHoursForP99: number
   minBytesPerHour: number
-  /** Clamped to >= 60s on load: a tighter loop re-runs 7d Search jobs faster than they finish. */
+  /**
+   * Clamped to >= 60s on load. Matters for the browser evaluation loop (a tighter interval re-runs
+   * a 7d Search job faster than it finishes) and is also the default suggested when generating
+   * `config/schedules.yml` for the backend function — that file's own cron cadence is fixed at
+   * package time, not read from this setting at runtime.
+   */
   evaluateIntervalMs: number
-  /** Per entity. Without it, a tab left open overnight re-sends the same breach every interval. */
+  /** Per entity. Without it, an evaluation left running re-sends the same breach every interval. */
   cooldownMs: number
 
-  delivery: DeliveryMode
-  /** Proxy name declared in `proxies.yml`. */
-  proxyName: string
-  /** Appended to the proxy's `baseUrl` — the part of a webhook URL that is not the host. */
-  proxyPath: string
-  /** Only used when `delivery === 'direct'`. See the CORS note on `deliverAlert`. */
-  directUrl: string
+  /**
+   * Full destination URL for a generic webhook (Slack, PagerDuty, …), or '' to send nothing there.
+   *
+   * There is no "proxy vs direct" mode here: Cribl Apps call external hosts with a plain
+   * `fetch(fullUrl)`, matched by hostname against `proxies.yml` — not through a Cribl-relative
+   * proxy path. A host not declared in `proxies.yml` at package time is authorized afterward by
+   * an administrator in Cribl's own **App Settings > External API Access**, not by anything in
+   * this App's own Settings page.
+   */
+  webhookUrl: string
 
-  emitToCriblSource: boolean
-  criblSourceProxyName: string
-  criblSourcePath: string
+  /**
+   * Full URL of the `cribl_http` Source to POST a breach into, or '' to send nothing there. Same
+   * mechanism and same one-time admin authorization step as `webhookUrl` — kept as a separate
+   * field because it is a distinct, specific destination (your own Stream instance, not a
+   * third-party webhook), with its own suggested default in Settings.
+   *
+   * Deliberately never silently defaulted: the admin must see and confirm this value before it is
+   * saved, since port and path depend on how the Source itself is configured.
+   */
+  criblSourceUrl: string
 }
 
 export const defaultAlertSettings: AlertSettings = {
@@ -41,13 +57,37 @@ export const defaultAlertSettings: AlertSettings = {
   minBytesPerHour: defaultStatsOptions.minBytesPerHour,
   evaluateIntervalMs: 300_000,
   cooldownMs: 3_600_000,
-  delivery: 'proxy',
-  proxyName: 'alert-webhook',
-  proxyPath: '',
-  directUrl: '',
-  emitToCriblSource: false,
-  criblSourceProxyName: 'breach-sink',
-  criblSourcePath: '/cribl/_bulk',
+  webhookUrl: '',
+  criblSourceUrl: '',
+}
+
+/** `:10080/cribl/_bulk` is the default listening address Cribl documents for an HTTP Source. */
+export const DEFAULT_CRIBL_SOURCE_PORT = 10080
+export const DEFAULT_CRIBL_SOURCE_PATH = '/cribl/_bulk'
+
+/**
+ * A same-origin guess at the `cribl_http` Source URL, for Settings to show as a suggestion — never
+ * saved on its own. The Source is assumed to listen on the same host "this App is running under",
+ * just a different port.
+ *
+ * `apiBaseOrigin` (from `getCriblApiUrl()`) is tried first because it is a real absolute URL in
+ * local dev. It is *not* one in the case that matters most — installed in Cribl, the App Platform
+ * base is the literal relative string `/api/v1`, which carries no host at all. `windowOrigin`
+ * (the browser's own `window.location.origin`) is the fallback for exactly that case: once this
+ * App's page has loaded, its own origin already *is* the Cribl host, with no API call needed to
+ * learn it.
+ */
+export function suggestCriblSourceUrl(apiBaseOrigin: string, windowOrigin?: string): string {
+  for (const candidate of [apiBaseOrigin, windowOrigin]) {
+    if (!candidate) continue
+    try {
+      const u = new URL(candidate)
+      return `${u.protocol}//${u.hostname}:${DEFAULT_CRIBL_SOURCE_PORT}${DEFAULT_CRIBL_SOURCE_PATH}`
+    } catch {
+      /* try the next candidate */
+    }
+  }
+  return ''
 }
 
 export const MIN_EVALUATE_INTERVAL_MS = 60_000
@@ -78,25 +118,37 @@ export function coerceAlertSettings(parsed: Partial<AlertSettings>): AlertSettin
       num(parsed.evaluateIntervalMs, d.evaluateIntervalMs, MIN_EVALUATE_INTERVAL_MS, 24 * 3_600_000),
     ),
     cooldownMs: Math.round(num(parsed.cooldownMs, d.cooldownMs, 0, 7 * 24 * 3_600_000)),
-    delivery: parsed.delivery === 'direct' ? 'direct' : 'proxy',
-    proxyName: str(parsed.proxyName, d.proxyName) || d.proxyName,
-    proxyPath: str(parsed.proxyPath, d.proxyPath),
-    directUrl: str(parsed.directUrl, d.directUrl),
-    emitToCriblSource: parsed.emitToCriblSource === true,
-    criblSourceProxyName: str(parsed.criblSourceProxyName, d.criblSourceProxyName) || d.criblSourceProxyName,
-    criblSourcePath: str(parsed.criblSourcePath, d.criblSourcePath) || d.criblSourcePath,
+    webhookUrl: str(parsed.webhookUrl, d.webhookUrl),
+    criblSourceUrl: str(parsed.criblSourceUrl, d.criblSourceUrl),
   }
 }
 
-/** `null` when the settings are ready to send with; otherwise why they are not. */
+/** `true` for a non-empty `http(s)://` URL; the one shape either destination field must have. */
+export function isValidDestinationUrl(url: string): boolean {
+  return /^https?:\/\/[^\s]+$/i.test(url.trim())
+}
+
+/**
+ * `null` when the settings are ready to send with; otherwise why they are not.
+ *
+ * Both destinations are optional independently — this only objects when `enabled` is on and
+ * *neither* is usable, since sending to just one of the two is a legitimate configuration.
+ */
 export function alertConfigError(s: AlertSettings): string | null {
   if (!s.enabled) return null
-  if (s.delivery === 'direct') {
-    if (!s.directUrl) return 'Direct delivery is selected but no webhook URL is set.'
-    if (!/^https?:\/\//i.test(s.directUrl)) return 'Webhook URL must start with http:// or https://'
-    return null
+
+  const webhookSet = s.webhookUrl.trim().length > 0
+  const sourceSet = s.criblSourceUrl.trim().length > 0
+
+  if (!webhookSet && !sourceSet) {
+    return 'Alerts are enabled but no destination is set — add a webhook URL or a Cribl Source URL.'
   }
-  if (!s.proxyName) return 'Proxy delivery is selected but no proxy name is set.'
+  if (webhookSet && !isValidDestinationUrl(s.webhookUrl)) {
+    return 'Webhook URL must start with http:// or https://'
+  }
+  if (sourceSet && !isValidDestinationUrl(s.criblSourceUrl)) {
+    return 'Cribl Source URL must start with http:// or https://'
+  }
   return null
 }
 

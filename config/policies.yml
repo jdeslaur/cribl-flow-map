@@ -1,0 +1,23 @@
+# Grants for the `check-breaches` backend function — it does NOT run under whoever is signed in;
+# Cribl authorizes a backend function's Cribl API calls purely by what's declared here, "for every
+# function, not the invoking member's product roles."
+#
+# The function's entire Cribl-API dependency is Search's job endpoints. Detection needs nothing
+# else: the hourly series it evaluates comes back from Search directly, with the entity ids
+# already in the response — no separate call to Sources/Destinations/Routes/Pipelines/Metrics is
+# made. `:gid` covers whatever Search worker group Settings is configured with
+# (default_search unless changed); the unscoped `/search/jobs*` form covers a Leader that answers
+# on the unscoped path instead — see searchPrefixes.ts, which tries both.
+#
+# The App's own KV store, proxy and schedule paths are implicitly available and do not need an
+# entry here. Webhook/Cribl-Source delivery is an *external* call (plain fetch to a full URL), so
+# it is governed by proxies.yml and App Settings > External API Access, not by this file.
+policies:
+  - object: '/search/jobs'
+    actions: ['POST']
+  - object: '/search/jobs/*'
+    actions: ['GET', 'POST']
+  - object: '/m/:gid/search/jobs'
+    actions: ['POST']
+  - object: '/m/:gid/search/jobs/*'
+    actions: ['GET', 'POST']

@@ -22,8 +22,6 @@ const stats: EntityStats = {
   breach: true,
 }
 
-const opts = { apiBaseUrl: '/api/v1' }
-
 function settings(partial: Partial<AlertSettings>): AlertSettings {
   return { ...defaultAlertSettings, ...partial }
 }
@@ -67,15 +65,15 @@ describe('buildBreachPayload', () => {
   })
 })
 
-describe('deliverAlert — direct', () => {
-  it('POSTs the payload as JSON to the configured URL', async () => {
+describe('deliverAlert', () => {
+  it('POSTs the payload as JSON to the configured webhook URL', async () => {
     const fetchMock = vi.fn((_url: string, _init?: RequestInit) =>
       Promise.resolve(new Response('ok', { status: 200 })),
     )
     vi.stubGlobal('fetch', fetchMock)
 
     const payload = buildBreachPayload(stats, 'default', 0.99, NOW)
-    const r = await deliverAlert(payload, settings({ delivery: 'direct', directUrl: 'https://hooks.example.com/x' }), opts)
+    const r = await deliverAlert(payload, settings({ webhookUrl: 'https://hooks.example.com/x' }))
 
     expect(r.webhook.ok).toBe(true)
     const [url, init] = fetchMock.mock.calls[0]!
@@ -91,8 +89,7 @@ describe('deliverAlert — direct', () => {
 
     const r = await deliverAlert(
       buildBreachPayload(stats, 'default', 0.99, NOW),
-      settings({ delivery: 'direct', directUrl: 'https://hooks.slack.com/services/T/B/x' }),
-      opts,
+      settings({ webhookUrl: 'https://hooks.slack.com/services/T/B/x' }),
     )
     expect(r.webhook.ok).toBe(false)
     expect(r.webhook.detail).toContain('CORS')
@@ -110,29 +107,22 @@ describe('deliverAlert — direct', () => {
     )
     const r = await deliverAlert(
       buildBreachPayload(stats, 'default', 0.99, NOW),
-      settings({ delivery: 'direct', directUrl: 'https://example.com/hook' }),
-      opts,
+      settings({ webhookUrl: 'https://example.com/hook' }),
     )
     expect(r.webhook.ok).toBe(false)
     expect(r.webhook.detail).toContain('404')
     expect(r.webhook.detail).toContain('no such hook')
   })
 
-  it('does not attempt anything when the URL is missing', async () => {
+  it('does not attempt anything when no webhook URL is set', async () => {
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
-    const r = await deliverAlert(
-      buildBreachPayload(stats, 'default', 0.99, NOW),
-      settings({ delivery: 'direct', directUrl: '' }),
-      opts,
-    )
+    const r = await deliverAlert(buildBreachPayload(stats, 'default', 0.99, NOW), settings({ webhookUrl: '' }))
     expect(r.webhook.attempted).toBe(false)
     expect(fetchMock).not.toHaveBeenCalled()
   })
-})
 
-describe('deliverAlert — proxy', () => {
-  it('POSTs through the App proxy path', async () => {
+  it('sends to the Cribl Source URL independently of the webhook URL', async () => {
     const fetchMock = vi.fn((_url: string, _init?: RequestInit) =>
       Promise.resolve(new Response('{}', { status: 200 })),
     )
@@ -140,85 +130,36 @@ describe('deliverAlert — proxy', () => {
 
     const r = await deliverAlert(
       buildBreachPayload(stats, 'default', 0.99, NOW),
-      settings({ delivery: 'proxy', proxyName: 'alert-webhook', proxyPath: 'services/T/B/x' }),
-      opts,
-    )
-    expect(r.webhook.ok).toBe(true)
-    expect(fetchMock.mock.calls[0]![0]).toBe(
-      '/api/v1/p/cribl-flow-map/proxy/alert-webhook/services/T/B/x',
-    )
-  })
-
-  it('works with an empty path and tolerates a leading slash', async () => {
-    const fetchMock = vi.fn((_url: string, _init?: RequestInit) =>
-      Promise.resolve(new Response('{}', { status: 200 })),
-    )
-    vi.stubGlobal('fetch', fetchMock)
-
-    await deliverAlert(
-      buildBreachPayload(stats, 'default', 0.99, NOW),
-      settings({ delivery: 'proxy', proxyPath: '' }),
-      opts,
-    )
-    expect(fetchMock.mock.calls[0]![0]).toBe('/api/v1/p/cribl-flow-map/proxy/alert-webhook')
-
-    fetchMock.mockClear()
-    await deliverAlert(
-      buildBreachPayload(stats, 'default', 0.99, NOW),
-      settings({ delivery: 'proxy', proxyPath: '/leading' }),
-      opts,
-    )
-    expect(fetchMock.mock.calls[0]![0]).toBe('/api/v1/p/cribl-flow-map/proxy/alert-webhook/leading')
-  })
-
-  it('explains a 404 as an unprovisioned proxy, not a dead webhook', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn((_url: string) => Promise.resolve(new Response('Not Found', { status: 404 }))),
-    )
-    const r = await deliverAlert(
-      buildBreachPayload(stats, 'default', 0.99, NOW),
-      settings({ delivery: 'proxy', proxyName: 'alert-webhook' }),
-      opts,
-    )
-    expect(r.webhook.ok).toBe(false)
-    expect(r.webhook.detail).toContain('proxies.yml')
-    expect(r.webhook.detail).toContain('reinstall')
-  })
-})
-
-describe('deliverAlert — two sinks', () => {
-  it('sends to the Cribl source as well when enabled', async () => {
-    const fetchMock = vi.fn((_url: string, _init?: RequestInit) =>
-      Promise.resolve(new Response('{}', { status: 200 })),
-    )
-    vi.stubGlobal('fetch', fetchMock)
-
-    const r = await deliverAlert(
-      buildBreachPayload(stats, 'default', 0.99, NOW),
-      settings({ delivery: 'proxy', emitToCriblSource: true }),
-      opts,
+      settings({
+        webhookUrl: 'https://hooks.example.com/x',
+        criblSourceUrl: 'https://leader.example.com:10080/cribl/_bulk',
+      }),
     )
     expect(r.webhook.ok).toBe(true)
     expect(r.criblSource.ok).toBe(true)
-    const urls = fetchMock.mock.calls.map((c) => c[0]);
-    expect(urls).toContain('/api/v1/p/cribl-flow-map/proxy/breach-sink/cribl/_bulk')
+    const urls = fetchMock.mock.calls.map((c) => c[0])
+    expect(urls).toContain('https://hooks.example.com/x')
+    expect(urls).toContain('https://leader.example.com:10080/cribl/_bulk')
   })
 
-  it('still reports the Cribl source when the webhook fails', async () => {
-    // One failing sink must not swallow the other's outcome.
+  it('still reports the Cribl Source result when the webhook fails', async () => {
+    // One failing destination must not swallow the other's outcome.
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (url: string) =>
-        String(url).includes('breach-sink')
-          ? new Response('{}', { status: 200 })
-          : new Response('boom', { status: 500 }),
+      vi.fn((url: string) =>
+        Promise.resolve(
+          String(url).includes('leader.example.com')
+            ? new Response('{}', { status: 200 })
+            : new Response('boom', { status: 500 }),
+        ),
       ),
     )
     const r = await deliverAlert(
       buildBreachPayload(stats, 'default', 0.99, NOW),
-      settings({ delivery: 'proxy', emitToCriblSource: true }),
-      opts,
+      settings({
+        webhookUrl: 'https://hooks.example.com/x',
+        criblSourceUrl: 'https://leader.example.com:10080/cribl/_bulk',
+      }),
     )
     expect(r.webhook.ok).toBe(false)
     expect(r.criblSource.ok).toBe(true)
@@ -228,8 +169,7 @@ describe('deliverAlert — two sinks', () => {
   it('does not claim success when nothing was configured', async () => {
     const r = await deliverAlert(
       buildBreachPayload(stats, 'default', 0.99, NOW),
-      settings({ delivery: 'direct', directUrl: '', emitToCriblSource: false }),
-      opts,
+      settings({ webhookUrl: '', criblSourceUrl: '' }),
     )
     expect(deliverySucceeded(r)).toBe(false)
     expect(describeDelivery(r)).toContain('No sink configured')

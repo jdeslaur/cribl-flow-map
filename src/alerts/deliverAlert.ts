@@ -1,14 +1,27 @@
 /**
- * Sending a breach somewhere. One payload, two independent sinks.
+ * Sending a breach somewhere. One payload, two independent destinations.
  *
- * Both sinks are attempted and both outcomes are returned, because a failing webhook must not
- * swallow a successful Cribl-source emission (or the reverse) — the caller shows each separately
- * so a half-working configuration is visible rather than looking like total failure.
+ * Both are attempted and both outcomes are returned, because a failing webhook must not swallow a
+ * successful Cribl-source send (or the reverse) — the caller shows each separately so a
+ * half-working configuration is visible rather than looking like total failure.
+ *
+ * There is exactly one delivery mechanism: `fetch(fullUrl)`. An earlier version routed through a
+ * constructed `/p/<app-id>/proxy/<name>/<path>` URL, modeled on the older Cribl Pack convention —
+ * that path does not exist for an App Platform App. Cribl's own docs for external calls say
+ * plainly: "use standard fetch() with the full URL" — the platform matches the request by
+ * hostname against `proxies.yml` and injects any declared secret headers transparently. There is
+ * nothing for this file to construct beyond the URL the user configured.
  */
-import { criblFetchJson, type CriblFetchOptions } from '../api/criblClient'
-import { formatHttpErrorMessage } from '../utils/formatHttpError'
 import { PACK_ID, type AlertSettings } from './alertSettings'
 import type { EntityStats } from '../flow/throughputStats'
+// Re-exported for backward compatibility — moved to `deliveryResult.ts` so a backend function can
+// use the same types/helpers without loading this file's `__APP_VERSION__` reference. See that
+// file's header for why.
+export { deliverySucceeded, describeDelivery, type DeliveryResult, type SinkResult } from './deliveryResult'
+import type { DeliveryResult, SinkResult } from './deliveryResult'
+
+/** Which code path produced a breach — the browser evaluation loop, or the scheduled backend function. */
+export type BreachTrigger = 'browser' | 'scheduled'
 
 export type BreachPayload = {
   app: typeof PACK_ID
@@ -17,6 +30,7 @@ export type BreachPayload = {
   scope: 'source' | 'destination'
   entityId: string
   detectedAt: string
+  trigger: BreachTrigger
   /** The newest complete hour — the value that exceeded the threshold. */
   latestHourBytes: number
   p99Bytes: number
@@ -34,6 +48,10 @@ export type BreachPayload = {
  * Injected from package.json by Vite's `define`, rather than written here: `npm run package`
  * bumps the version on every build, and a payload claiming the wrong version is worse than one
  * carrying no version at all.
+ *
+ * This is the browser-only half of that story — the backend function has its own equivalent
+ * constant in `backendDeliverAlert.ts`, kept in sync by its own test, because Vite's `define`
+ * mechanism only runs for this file's bundle, not the backend's separate CommonJS build.
  */
 export const APP_VERSION: string = __APP_VERSION__
 
@@ -51,6 +69,7 @@ export function buildBreachPayload(
     scope: stats.scope,
     entityId: stats.entityId,
     detectedAt: new Date(nowMs).toISOString(),
+    trigger: 'browser',
     latestHourBytes: stats.latestHourBytes ?? 0,
     p99Bytes: stats.p99Bytes ?? 0,
     // null rather than absent: a consumer parsing JSON should see the key and know it was unknown.
@@ -62,16 +81,7 @@ export function buildBreachPayload(
   }
 }
 
-export type SinkResult = { attempted: boolean; ok: boolean; detail: string }
-export type DeliveryResult = { webhook: SinkResult; criblSource: SinkResult }
-
 const NOT_ATTEMPTED: SinkResult = { attempted: false, ok: false, detail: 'not configured' }
-
-function proxyPath(proxyName: string, path: string): string {
-  const suffix = path.trim()
-  const rel = suffix === '' ? '' : suffix.startsWith('/') ? suffix : `/${suffix}`
-  return `/p/${PACK_ID}/proxy/${encodeURIComponent(proxyName.trim())}${rel}`
-}
 
 /**
  * A browser `fetch` that fails before it gets a response rejects with an opaque `TypeError` and no
@@ -79,9 +89,12 @@ function proxyPath(proxyName: string, path: string): string {
  * DNS failure are indistinguishable here. Reporting the bare "Failed to fetch" would leave the
  * user with nothing to act on, so this names the candidates in the order they actually occur —
  * CORS first, because most webhook endpoints (Slack, PagerDuty, nearly all SaaS hooks) reject
- * browser origins outright and proxy delivery is the fix for all of them.
+ * browser origins outright. There is no alternate delivery path to suggest instead: a host
+ * declared in `proxies.yml` is intercepted by hostname automatically — the fix for a CORS
+ * rejection is to declare the host there (or get it authorized via **App Settings > External API
+ * Access**), not to construct a different URL to call.
  */
-function describeDirectFailure(e: unknown, url: string): string {
+function describeSendFailure(e: unknown, url: string): string {
   if (e instanceof TypeError) {
     let host = url
     try {
@@ -89,40 +102,12 @@ function describeDirectFailure(e: unknown, url: string): string {
     } catch {
       /* keep the raw string */
     }
-    return `The browser could not reach ${host}. It cannot tell us why — most likely CORS (most webhook endpoints reject browser origins), otherwise the host is unreachable or refused the connection. If the endpoint does not send CORS headers, use proxy delivery: see proxies.yml.`
+    return `The browser could not reach ${host}. It cannot tell us why — most likely CORS (most webhook endpoints reject browser origins), otherwise the host is unreachable or refused the connection. If this host is not yet authorized, see proxies.yml, or ask an administrator to add it under App Settings > External API Access.`
   }
-  return formatHttpErrorMessage(e)
+  return e instanceof Error ? e.message : String(e)
 }
 
-async function sendViaProxy(
-  payload: BreachPayload,
-  opts: CriblFetchOptions,
-  proxyName: string,
-  path: string,
-): Promise<SinkResult> {
-  const target = proxyPath(proxyName, path)
-  try {
-    await criblFetchJson(target, { ...opts, method: 'POST', body: payload })
-    return { attempted: true, ok: true, detail: `sent via proxy ${proxyName}` }
-  } catch (e) {
-    const msg = formatHttpErrorMessage(e)
-    /*
-      A proxy name absent from proxies.yml answers 404 from the platform, which reads as "the
-      webhook is down" unless we say otherwise. proxies.yml is only read at install time, so the
-      fix is editing that file and reinstalling — worth saying here rather than in the docs alone.
-    */
-    if (/\b404\b|not found/i.test(msg)) {
-      return {
-        attempted: true,
-        ok: false,
-        detail: `No proxy named "${proxyName}" is provisioned for this App. Add it to proxies.yml and reinstall — that file is only read at install time. (${msg})`,
-      }
-    }
-    return { attempted: true, ok: false, detail: msg }
-  }
-}
-
-async function sendDirect(payload: BreachPayload, url: string): Promise<SinkResult> {
+async function send(payload: BreachPayload, url: string): Promise<SinkResult> {
   try {
     const r = await fetch(url, {
       method: 'POST',
@@ -137,44 +122,28 @@ async function sendDirect(payload: BreachPayload, url: string): Promise<SinkResu
         detail: `HTTP ${r.status}${text ? ` · ${text.slice(0, 200)}` : ''}`,
       }
     }
-    return { attempted: true, ok: true, detail: `sent directly (HTTP ${r.status})` }
+    return { attempted: true, ok: true, detail: `sent (HTTP ${r.status})` }
   } catch (e) {
-    return { attempted: true, ok: false, detail: describeDirectFailure(e, url) }
+    return { attempted: true, ok: false, detail: describeSendFailure(e, url) }
   }
 }
 
 export async function deliverAlert(
   payload: BreachPayload,
   settings: AlertSettings,
-  opts: CriblFetchOptions,
 ): Promise<DeliveryResult> {
-  const webhookTask: Promise<SinkResult> =
-    settings.delivery === 'direct'
-      ? settings.directUrl.trim()
-        ? sendDirect(payload, settings.directUrl.trim())
-        : Promise.resolve({ ...NOT_ATTEMPTED, detail: 'no webhook URL set' })
-      : settings.proxyName.trim()
-        ? sendViaProxy(payload, opts, settings.proxyName, settings.proxyPath)
-        : Promise.resolve({ ...NOT_ATTEMPTED, detail: 'no proxy name set' })
+  const webhookUrl = settings.webhookUrl.trim()
+  const criblSourceUrl = settings.criblSourceUrl.trim()
 
-  const sourceTask: Promise<SinkResult> = settings.emitToCriblSource
-    ? sendViaProxy(payload, opts, settings.criblSourceProxyName, settings.criblSourcePath)
-    : Promise.resolve({ ...NOT_ATTEMPTED, detail: 'disabled' })
+  const webhookTask = webhookUrl
+    ? send(payload, webhookUrl)
+    : Promise.resolve({ ...NOT_ATTEMPTED, detail: 'no webhook URL set' })
 
-  // Settled, not all: one sink rejecting must not cancel reporting for the other.
+  const sourceTask = criblSourceUrl
+    ? send(payload, criblSourceUrl)
+    : Promise.resolve({ ...NOT_ATTEMPTED, detail: 'no Cribl Source URL set' })
+
+  // Settled, not all: one destination rejecting must not cancel reporting for the other.
   const [webhook, criblSource] = await Promise.all([webhookTask, sourceTask])
   return { webhook, criblSource }
-}
-
-/** True when at least one configured sink accepted the payload. */
-export function deliverySucceeded(r: DeliveryResult): boolean {
-  return r.webhook.ok || r.criblSource.ok
-}
-
-export function describeDelivery(r: DeliveryResult): string {
-  const parts: string[] = []
-  if (r.webhook.attempted) parts.push(`webhook: ${r.webhook.ok ? 'ok' : r.webhook.detail}`)
-  if (r.criblSource.attempted) parts.push(`Cribl source: ${r.criblSource.ok ? 'ok' : r.criblSource.detail}`)
-  if (parts.length === 0) return 'No sink configured — nothing was sent.'
-  return parts.join(' · ')
 }

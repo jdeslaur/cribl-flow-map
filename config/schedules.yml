@@ -1,0 +1,7 @@
+# Cron is UTC, 5 fields (no seconds, no timezone) — this is the only way `check-breaches` runs
+# when nobody has the App open, which is the reason it exists. Changing the cadence means editing
+# this value and repackaging/reinstalling the App; it is not a Settings-page control, because the
+# schedule itself is fixed at package time, not read at runtime.
+check-breaches-every-15min:
+  endpoint: check-breaches
+  cronSchedule: '*/15 * * * *'

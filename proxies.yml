@@ -1,39 +1,19 @@
-# Reverse-proxy targets the Cribl platform provisions for this App at install time.
+# This App makes no proxied external calls, and that is deliberate, not an oversight.
 #
-# The App needs none of these to draw the flow map — it talks only to the Cribl control-plane API
-# using the bearer token the platform injects. They exist for P99 breach alerting, where the point
-# is that the webhook host and its credentials stay server-side instead of in the browser.
+# For drawing the flow map, the App talks only to the Cribl control-plane API using the bearer
+# token the platform injects.
 #
-# IMPORTANT: this file is read when the App is installed. Changing a baseUrl means editing it here
-# and reinstalling; it cannot be changed from the running App. Settings → P99 breach alerts offers
-# a direct-URL mode for that reason, though most SaaS webhook endpoints reject browser requests
-# (CORS) and only work through a proxy.
+# For P99 breach alerts (webhook and/or Cribl HTTP Source), both destinations are *runtime*
+# settings — URLs an administrator enters in this App's own Settings page after install. Cribl's
+# proxy mechanism cannot help here: a `proxies.yml` hostname "must be an exact hostname" declared
+# at package time — "Wildcards are not supported" — and there is no way to template one from a
+# value that will not exist until someone configures it later.
 #
-# Both entries are commented out on purpose. A live entry with a placeholder host would be
-# provisioned and then answer 502, which is harder to diagnose than an absent proxy — the App
-# detects a missing proxy and names this file.
-
-# Where breach webhooks are sent. The App POSTs to
-#   ${CRIBL_API_URL}/p/cribl-flow-map/proxy/alert-webhook<path>
-# with <path> coming from Settings, so the secret part of a webhook URL can live either here or
-# there. Put anything you would not want in a browser here.
-#
-# alert-webhook:
-#   baseUrl: https://hooks.slack.com
-#   headers:
-#     - name: Content-Type
-#       value: application/json
-
-# Optional second sink: a Cribl HTTP Source, so a real Cribl pipeline handles delivery and
-# fan-out rather than the browser. Makes delivery durable — detection still only happens while
-# the App is open.
-#
-# breach-sink:
-#   baseUrl: https://<leader-or-worker>:10080
-#   headers:
-#     - name: Authorization
-#       value: 'Bearer <http-source-token>'
-#     - name: Content-Type
-#       value: application/json
-
+# Cribl's own documented answer for exactly this situation: "For domains that vary by customer...
+# omit those domains from proxies.yml. An administrator authorizes them after install on App
+# Settings > External API Access." So that is what happens here — the App's own code calls
+# `fetch(fullUrl)` directly (see src/alerts/deliverAlert.ts and backendDeliverAlert.ts), and the
+# *first* time either destination is used, an Organization administrator approves that host once
+# in Cribl's own App Settings > External API Access, outside this App entirely. That step cannot
+# be skipped by editing this file — "Your App cannot widen its own access."
 {}
