@@ -18,8 +18,8 @@
 
     /*
       `src` is browser code with one exception: src/alerts/deliverAlert.version.test.ts reads
-      package.json and manifest.yml off disk with node:fs to catch APP_VERSION drifting from the
-      real release. That test needs Node's ambient types.
+      package.json off disk with node:fs to catch APP_VERSION drifting from the real release.
+      That test needs Node's ambient types.
 
       App code must still never import node: builtins — nothing the browser loads can use them.
     */

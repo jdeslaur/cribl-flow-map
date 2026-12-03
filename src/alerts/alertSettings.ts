@@ -31,10 +31,10 @@ export type AlertSettings = {
    * Full destination URL for a generic webhook (Slack, PagerDuty, …), or '' to send nothing there.
    *
    * There is no "proxy vs direct" mode here: Cribl Apps call external hosts with a plain
-   * `fetch(fullUrl)`, matched by hostname against `proxies.yml` — not through a Cribl-relative
-   * proxy path. A host not declared in `proxies.yml` at package time is authorized afterward by
-   * an administrator in Cribl's own **App Settings > External API Access**, not by anything in
-   * this App's own Settings page.
+   * `fetch(fullUrl)`, matched by hostname against `config/proxies.yml` — not through a
+   * Cribl-relative proxy path. A host not declared in `config/proxies.yml` at package time is
+   * authorized afterward by an administrator in Cribl's own **App Settings > External API
+   * Access**, not by anything in this App's own Settings page.
    */
   webhookUrl: string
 

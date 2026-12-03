@@ -67,14 +67,19 @@ threshold.
 
 ### Two constraints worth knowing before you enable it
 
-1. **Detection only runs while the App is open.** A Cribl App is static assets in the viewer's
-   browser; there is no server-side scheduler. The status strip says so on screen. Enabling
-   "emit into a Cribl HTTP Source" makes *delivery* durable and reusable — not detection.
-2. **`proxies.yml` is read at install time.** Proxy delivery keeps the webhook host and its
-   credentials out of the browser, which is why it is the default, but changing the host means
-   editing that file and reinstalling. The direct-URL mode exists for that reason and will be
-   blocked by CORS on most SaaS webhook endpoints — `Send test alert` in Settings is how you find
-   out which you have.
+1. **Detection in the browser only runs while the App is open.** A scheduled backend function
+   (`backend/check-breaches.ts`, every 15 minutes per `config/schedules.yml`) covers the rest —
+   it runs on the platform regardless of whether anyone has the App open. The status strip says
+   so on screen.
+2. **Both delivery URLs are runtime Settings, not package-time config.** `webhookUrl` and
+   `criblSourceUrl` are plain full URLs an administrator enters in the App's own Settings page;
+   neither goes through `config/proxies.yml` (a fixed hostname known at package time can't model
+   a value that doesn't exist until someone configures it). The first time either is used,
+   Cribl requires an Organization administrator to approve that host once, on the App's own
+   Settings > External API Access tab. A webhook target without browser-facing CORS headers will
+   still reject the browser-side evaluation loop's request; the scheduled backend function has no
+   such restriction since it isn't making the call from a browser. `Send test alert` in Settings
+   is how you find out which you have.
 
 The `cribl_metrics` schema varies between deployments, so the dataset, field names and metric
 names are all settings rather than assumptions, and the Throughput view's **History diagnostics**
@@ -113,8 +118,9 @@ rewriting them against one deployment's responses.
 - **`MemoryRouter`, not `BrowserRouter`** — Safari blocks History API writes in the Cribl iframe.
 - **No `localStorage` / `sessionStorage`** — settings and dragged node positions go to the App's
   own KV store (`src/settingsStorage.ts`, `src/flow/layoutStorage.ts`).
-- **No credentials of its own.** The only token is the one the platform injects; `proxies.yml` is
-  empty because there is no upstream API to reach.
+- **No credentials of its own.** The only token is the one the platform injects; `config/proxies.yml`
+  is empty because both alert destinations are runtime Settings values, approved per-host by an
+  Organization administrator on install rather than declared at package time.
 
 ## Development
 
@@ -122,8 +128,25 @@ rewriting them against one deployment's responses.
 npm install
 npm run dev          # then "Load sample topology" — works with no Leader at all
 npm test
-npm run package      # → cribl-flow-map-<version>.tgz
+npm run build        # tsc -b && vite build && apps build — bundles backend/ too
+npm run package      # apps package → cribl-flow-map-<version>.tgz
 ```
+
+Packaging uses Cribl's own `@cribl/apps` CLI, not a hand-rolled script — `apps build` bundles
+`backend/check-breaches.ts` into a self-contained CommonJS file under `backend-build/` (the
+platform fuses it at deploy time and cannot resolve npm packages or relative imports itself), and
+`apps package` stages `dist/` plus everything under `config/` (renamed `default/` inside the
+`.tgz`) into the archive. `npm run package -- --minor`/`--major`/`--version x.y.z` control the
+version bump; there is no `--no-bump` — repackaging the same version means setting it back down
+in `package.json` first.
+
+This dropped `manifest.yml` (deleted along with it): `id`/`version`/`description` already live in
+`package.json`, but `displayName` ("Flow Map") and `author` have no field anywhere in the real
+`@cribl/apps` model — the closest equivalent is documentation only, an "App Metadata" table in a
+README written to Cribl's Gallery template, which this README doesn't follow. `minimumCriblVersion`
+("4.9.0") has no equivalent at all; nothing enforces it anymore. Until this is resolved, the
+Installed Apps list likely shows the raw npm name `cribl-flow-map` rather than "Flow Map," and
+there is no guard against installing on an older Leader than this App has ever been run against.
 
 "Load sample topology" also generates a synthetic 168-hour series with one deliberate ~9× spike,
 so the averages, the P99, a breach badge and the Throughput view are all exercisable without a

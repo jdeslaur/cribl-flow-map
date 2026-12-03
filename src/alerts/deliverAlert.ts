@@ -9,38 +9,17 @@
  * constructed `/p/<app-id>/proxy/<name>/<path>` URL, modeled on the older Cribl Pack convention —
  * that path does not exist for an App Platform App. Cribl's own docs for external calls say
  * plainly: "use standard fetch() with the full URL" — the platform matches the request by
- * hostname against `proxies.yml` and injects any declared secret headers transparently. There is
- * nothing for this file to construct beyond the URL the user configured.
+ * hostname against `config/proxies.yml` and injects any declared secret headers transparently.
+ * There is nothing for this file to construct beyond the URL the user configured.
  */
 import { PACK_ID, type AlertSettings } from './alertSettings'
 import type { EntityStats } from '../flow/throughputStats'
-// Re-exported for backward compatibility — moved to `deliveryResult.ts` so a backend function can
-// use the same types/helpers without loading this file's `__APP_VERSION__` reference. See that
-// file's header for why.
-export { deliverySucceeded, describeDelivery, type DeliveryResult, type SinkResult } from './deliveryResult'
-import type { DeliveryResult, SinkResult } from './deliveryResult'
-
-/** Which code path produced a breach — the browser evaluation loop, or the scheduled backend function. */
-export type BreachTrigger = 'browser' | 'scheduled'
-
-export type BreachPayload = {
-  app: typeof PACK_ID
-  version: string
-  workerGroup: string
-  scope: 'source' | 'destination'
-  entityId: string
-  detectedAt: string
-  trigger: BreachTrigger
-  /** The newest complete hour — the value that exceeded the threshold. */
-  latestHourBytes: number
-  p99Bytes: number
-  avg24hBytes: number | null
-  avg7dBytes: number | null
-  quantile: number
-  hoursWithData: number
-  /** True for a payload produced by "Send test alert" rather than a real breach. */
-  test: boolean
-}
+import type { DeliveryResult, SinkResult, BreachPayload } from './deliveryResult'
+// Re-exported for backward compatibility — moved to `deliveryResult.ts` (including
+// `BreachPayload`/`BreachTrigger`) so a backend function can use the same types/helpers without
+// loading this file's `__APP_VERSION__` reference. See that file's header for why.
+export { deliverySucceeded, describeDelivery } from './deliveryResult'
+export type { DeliveryResult, SinkResult, BreachPayload, BreachTrigger } from './deliveryResult'
 
 /**
  * Stamped into every payload so a consumer can tell which build produced it.
@@ -89,10 +68,10 @@ const NOT_ATTEMPTED: SinkResult = { attempted: false, ok: false, detail: 'not co
  * DNS failure are indistinguishable here. Reporting the bare "Failed to fetch" would leave the
  * user with nothing to act on, so this names the candidates in the order they actually occur —
  * CORS first, because most webhook endpoints (Slack, PagerDuty, nearly all SaaS hooks) reject
- * browser origins outright. There is no alternate delivery path to suggest instead: a host
- * declared in `proxies.yml` is intercepted by hostname automatically — the fix for a CORS
- * rejection is to declare the host there (or get it authorized via **App Settings > External API
- * Access**), not to construct a different URL to call.
+ * browser origins outright. There is no alternate delivery path to suggest instead, and no fix in
+ * `config/proxies.yml` either — both alert destinations are runtime values entered in this App's
+ * own Settings, not hostnames known at package time, so the only remediation is an Organization
+ * administrator authorizing the host via **App Settings > External API Access**.
  */
 function describeSendFailure(e: unknown, url: string): string {
   if (e instanceof TypeError) {
@@ -102,7 +81,7 @@ function describeSendFailure(e: unknown, url: string): string {
     } catch {
       /* keep the raw string */
     }
-    return `The browser could not reach ${host}. It cannot tell us why — most likely CORS (most webhook endpoints reject browser origins), otherwise the host is unreachable or refused the connection. If this host is not yet authorized, see proxies.yml, or ask an administrator to add it under App Settings > External API Access.`
+    return `The browser could not reach ${host}. It cannot tell us why — most likely CORS (most webhook endpoints reject browser origins), otherwise the host is unreachable or refused the connection. If this host is not yet authorized, ask an administrator to add it under App Settings > External API Access.`
   }
   return e instanceof Error ? e.message : String(e)
 }

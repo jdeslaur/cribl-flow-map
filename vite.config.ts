@@ -243,9 +243,9 @@ function criblDevProxyPlugin() {
 }
 
 /**
- * Injected so `APP_VERSION` cannot drift from the released version. `scripts/package-app.mjs`
- * bumps package.json and manifest.yml together; this makes the value the App stamps into every
- * webhook payload follow automatically, with nothing to remember.
+ * Injected so `APP_VERSION` cannot drift from the released version. `apps package` bumps
+ * package.json's version; this makes the value the App stamps into every webhook payload follow
+ * automatically, with nothing to remember.
  */
 const pkgVersion = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version
 

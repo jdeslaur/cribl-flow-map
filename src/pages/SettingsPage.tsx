@@ -329,8 +329,7 @@ export default function SettingsPage() {
             not through any constructed proxy path. The <strong>first time</strong> a given host is
             called, an Organization administrator must authorize it once in Cribl's own{' '}
             <strong>App Settings &gt; External API Access</strong> (outside this App) — a host not
-            yet declared in <span className="font-mono">proxies.yml</span> or approved there is
-            refused, which is Cribl's own access control, not a bug here.
+            yet approved there is refused, which is Cribl's own access control, not a bug here.
           </div>
 
           <div className="flex flex-col gap-1.5">
@@ -442,9 +441,10 @@ export default function SettingsPage() {
           </dd>
         </dl>
         <p className="mt-3 text-[11px]" style={{ color: 'var(--fm-muted)' }}>
-          This App holds no credentials of its own. It reads the token the platform injects and
-          sends nothing anywhere else — <span className="font-mono">proxies.yml</span> is empty
-          because there is no upstream API to reach.
+          This App holds no credentials of its own — the only token is the one the platform
+          injects. <span className="font-mono">config/proxies.yml</span> is empty because both
+          alert destinations below are runtime Settings values, approved per-host by an
+          Organization administrator on install rather than declared at package time.
         </p>
       </Card>
 

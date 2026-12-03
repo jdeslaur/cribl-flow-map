@@ -14,8 +14,7 @@
  * that one, which would pull `__APP_VERSION__` straight back in.
  */
 import { PACK_ID, type AlertSettings } from './alertSettings'
-import type { BreachPayload } from './deliverAlert'
-import type { DeliveryResult, SinkResult } from './deliveryResult'
+import type { BreachPayload, DeliveryResult, SinkResult } from './deliveryResult'
 import type { EntityStats } from '../flow/throughputStats'
 
 /**

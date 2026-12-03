@@ -1,0 +1,32 @@
+# This App makes no proxied external calls, and that is deliberate, not an oversight.
+#
+# For drawing the flow map, the App talks only to the Cribl control-plane API using the bearer
+# token the platform injects.
+#
+# For P99 breach alerts (webhook and/or Cribl HTTP Source), both destinations are *runtime*
+# settings — URLs an administrator enters in this App's own Settings page after install. Cribl's
+# proxy mechanism cannot help here: a key in this file must be an exact hostname known at package
+# time, and there is no way to declare one for a value that will not exist until someone
+# configures it later.
+#
+# Cribl's own documented answer for exactly this situation: for a domain that varies by customer,
+# omit it from this file. An Organization administrator approves it after install, once, on the
+# App's own Settings > External API Access tab — outside this App entirely, and not something
+# this file can grant on the App's own behalf.
+#
+# If that ever stops being true (e.g. a *fixed* host becomes part of the design), the real schema
+# is a hostname as the top-level key — not a `baseUrl`/`headers:` array, which belongs to the
+# older Pack SPA format this App does not use:
+#
+#   api.example.com:
+#     paths:
+#       allowlist: ['/v1/*']      # optional; omit to allow all paths on this host
+#       blocklist: []             # optional
+#     headers:
+#       inject:                   # map, not an array — added to every outbound request
+#         Authorization: 'Bearer <secret>'
+#       allowlist: []             # headers the browser is allowed to set itself
+#       blocklist: []
+#     timeout: 30                 # seconds
+#     rejectUnauthorized: true    # set false only for a known self-signed upstream
+{}

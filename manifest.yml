@@ -1,6 +1,0 @@
-id: cribl-flow-map
-displayName: Flow Map
-description: Sources, Pipelines and Destinations as one draggable flow graph, with rolling 24h/7d throughput and P99 breach alerts
-author: Flow Map
-version: 0.2.2
-minimumCriblVersion: "4.9.0"

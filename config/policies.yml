@@ -1,6 +1,15 @@
-# Grants for the `check-breaches` backend function — it does NOT run under whoever is signed in;
-# Cribl authorizes a backend function's Cribl API calls purely by what's declared here, "for every
-# function, not the invoking member's product roles."
+# These grants apply app-wide, to both the frontend and every backend endpoint — but this App's
+# `package.json` has no `cribl.appAuthMode: policiesOnly` key, so it runs in the older, default
+# mode: a call also succeeds if the signed-in user's own product role allows it. That is why only
+# the backend function's calls are declared below rather than every Cribl API path the frontend
+# also uses (Sources/Outputs/Routes/Pipelines/Metrics) — the frontend keeps relying on the signed-in
+# user's role, exactly as it always has. The backend function has no such fallback: Cribl
+# authorizes its Cribl API calls purely by what's declared here, "for every function, not the
+# invoking member's product roles," regardless of which auth mode the App is in.
+#
+# Adopting `policiesOnly` (Cribl's "Strict mode") later would mean auditing and declaring every
+# Cribl API path the frontend calls too — a bigger, separate change, not something to do silently
+# as part of unrelated work.
 #
 # The function's entire Cribl-API dependency is Search's job endpoints. Detection needs nothing
 # else: the hourly series it evaluates comes back from Search directly, with the entity ids
@@ -11,7 +20,7 @@
 #
 # The App's own KV store, proxy and schedule paths are implicitly available and do not need an
 # entry here. Webhook/Cribl-Source delivery is an *external* call (plain fetch to a full URL), so
-# it is governed by proxies.yml and App Settings > External API Access, not by this file.
+# it is governed by config/proxies.yml and App Settings > External API Access, not by this file.
 policies:
   - object: '/search/jobs'
     actions: ['POST']

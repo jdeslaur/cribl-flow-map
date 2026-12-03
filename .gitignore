@@ -1,9 +1,8 @@
 node_modules/
 dist/
 .pack-staging/
-# Output of the real `@cribl/apps` CLI (`apps build` / `apps package`), used to verify the
-# backend function bundles correctly — not this project's own packaging path. See the open
-# question in the Flow Map README about which packaging tool this project should actually use.
+# Build output of `@cribl/apps`. `apps build` bundles backend/ into backend-build/; `apps package`
+# uses build/ as scratch space while assembling the .tgz. Regenerated every run.
 build/
 backend-build/
 

@@ -10,8 +10,14 @@
  * every mean down, and comparing it against a P99 built from complete hours makes a quiet system
  * look like a collapse and then — as the hour fills — like a breach. So the newest complete hour
  * is the comparison basis, and the partial one is reported separately or not at all.
+ *
+ * Types imported from `throughputHistoryQuery.ts`, not `throughputHistory.ts` — this module is
+ * also part of the backend function's import graph (`check-breaches.ts`), and `throughputHistory.ts`
+ * pulls in `searchJobs.ts`/`criblClient.ts`, which reference Vite-only globals that don't type-check
+ * under `tsconfig.backend.json`. A type-only import doesn't avoid this: tsc still type-checks the
+ * whole source file to resolve the type, even though the import itself is erased at emit.
  */
-import type { EntitySeries, HistoryScope, HourPoint } from '../api/throughputHistory'
+import type { EntitySeries, HistoryScope, HourPoint } from '../api/throughputHistoryQuery'
 
 export const HOUR_MS = 3_600_000
 
